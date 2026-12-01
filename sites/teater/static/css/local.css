@@ -126,6 +126,10 @@
     font-size: 1.9rem;
 }
 
+.page-resources-people .record_content_gender {
+    display: none;
+}
+
 /* .main-title font size for mobile */
 @media (max-width: 768px) {
     .main-title {
