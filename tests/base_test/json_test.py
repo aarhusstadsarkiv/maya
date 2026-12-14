@@ -4,7 +4,7 @@ Test of JSON response
 
 from maya.app import app
 from maya.core.logging import get_log
-from starlette.testclient import TestClient
+from tests.record_client import get_record
 import unittest
 import json
 
@@ -13,9 +13,9 @@ log = get_log()
 
 class TestJSON(unittest.TestCase):
     def test_readingroom(self):
-        client = TestClient(app)
         url = "/records/000309478/json/meta_data"
-        response = client.get(url)
+        response = get_record(app, url)
+        self.assertEqual(response.status_code, 200)
         json_response = response.json()
         json_expected = r"""
 {
@@ -61,9 +61,9 @@ class TestJSON(unittest.TestCase):
         self.assertEqual(json_response, json_expected)
 
     def test_pdf(self):
-        client = TestClient(app)
         url = "/records/000182391/json/meta_data"
-        response = client.get(url)
+        response = get_record(app, url)
+        self.assertEqual(response.status_code, 200)
         json_response = response.json()
 
         json_expected = r"""
@@ -116,9 +116,9 @@ class TestJSON(unittest.TestCase):
         self.assertEqual(json_response, json_expected)
 
     def test_video(self):
-        client = TestClient(app)
         url = "/records/000313141/json/meta_data"
-        response = client.get(url)
+        response = get_record(app, url)
+        self.assertEqual(response.status_code, 200)
         response_json = response.json()
 
         # Define expected JSON using a raw string to avoid issues with escape characters
@@ -174,9 +174,9 @@ class TestJSON(unittest.TestCase):
         self.assertEqual(response_json, json_expected)
 
     def test_orderable_by_form(self):
-        client = TestClient(app)
         url = "/records/000472462/json/meta_data"
-        response = client.get(url)
+        response = get_record(app, url)
+        self.assertEqual(response.status_code, 200)
         response_json = response.json()
 
         # Define expected JSON using a raw string to avoid issues with escape characters

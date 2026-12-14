@@ -4,7 +4,7 @@ Test of JSON response
 
 from maya.app import app
 from maya.core.logging import get_log
-from starlette.testclient import TestClient
+from tests.record_client import get_record
 import unittest
 import json
 
@@ -16,10 +16,10 @@ class TestJSON(unittest.TestCase):
     def test_sejrs_sedler(self):
 
         self.maxDiff = None
-        client = TestClient(app)
         url = "/records/000109399/json/meta_data"
 
-        response = client.get(url)
+        response = get_record(app, url)
+        self.assertEqual(response.status_code, 200)
         response_json = response.json()
         json_expected = r"""
 {

@@ -11,6 +11,8 @@ from starlette.requests import Request
 
 from maya.app import app
 from maya.core import api, api_client, proxy_cache
+from maya.core.search_challenge import VERIFY_PATH
+from tests.record_client import record_proof
 
 RESOURCE_TYPES = ("collections", "people", "locations", "creators", "events", "organisations", "collectors")
 INVALID_IDS = (
@@ -48,6 +50,13 @@ class PublicProxyValidationTest(IsolatedAsyncioTestCase):
             httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="https://aarhus.local")
         )
 
+    async def verify_record_access(self):
+        # Reach route validation without following the redirect to a backend record.
+        challenge = await self.client.get("/records/123")
+        verified = await self.client.post(VERIFY_PATH, data=record_proof(challenge))
+        self.assertEqual(verified.status_code, 303)
+        self.assertEqual(self.backend_requests, [])
+
     async def assert_rejected_without_backend(self, path):
         self.backend_requests.clear()
         response = await self.client.get(path)
@@ -70,6 +79,7 @@ class PublicProxyValidationTest(IsolatedAsyncioTestCase):
                     await self.assert_rejected_without_backend(f"/people/{resource_id}{suffix}")
 
     async def test_record_and_relation_routes_reject_malformed_paths(self):
+        await self.verify_record_access()
         for resource_id in INVALID_IDS:
             for path in (
                 f"/records/{resource_id}",
@@ -84,6 +94,7 @@ class PublicProxyValidationTest(IsolatedAsyncioTestCase):
             await self.assert_rejected_without_backend(f"/relations/{resource_type}/123")
 
     async def test_unsupported_json_formats_do_not_contact_backend(self):
+        await self.verify_record_access()
         await self.assert_rejected_without_backend("/people/123/json/unknown")
         await self.assert_rejected_without_backend("/records/123/json/unknown")
 
