@@ -1,4 +1,4 @@
-"""Cheap search admission check; no API, database, or server-side waiting.
+"""Cheap search and record admission check; no API, database, or server-side waiting.
 
 This discourages basic crawlers, not determined browser automation. Signed
 tokens work across workers. Both tokens are bound to the client IP; a browser
@@ -9,10 +9,11 @@ import hashlib
 import hmac
 import html
 import ipaddress
+import re
 import secrets
 import time
 from pathlib import Path
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, quote
 
 from itsdangerous import BadData, SignatureExpired, URLSafeTimedSerializer
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -20,6 +21,8 @@ from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, R
 
 VERIFY_PATH = "/_search-challenge"
 COOKIE = "maya_search_verified"
+RECORD_COOKIE = "maya_record_verified"
+RECORD_PATH = re.compile(r"/records/([^/]+)(/(?:json|html)/[^/]+)?/?")
 NONCE_COOKIE = "maya_search_nonce"
 MIN_WAIT = 2
 TOKEN_TTL = 300
@@ -31,6 +34,8 @@ STYLE = (Path(__file__).resolve().parent.parent / "static/css/search-challenge.c
 MESSAGES = {
     "en": {
         "title": "Checking your browser",
+        "record_wait": "The page will open automatically.",
+        "record_noscript": "Enable JavaScript and cookies and reload the page.",
         "wait": "Please wait a moment before continuing to search.",
         "noscript": "JavaScript and cookies are required to search. Please enable them and reload this page.",
         "button": "Continue to search",
@@ -43,6 +48,8 @@ MESSAGES = {
     },
     "da": {
         "title": "Vi tjekker din browser",
+        "record_wait": "Siden åbner automatisk.",
+        "record_noscript": "Aktivér JavaScript og cookies, og genindlæs siden.",
         "wait": "Vent et øjeblik, før du fortsætter til søgningen.",
         "noscript": "JavaScript og cookies er nødvendige for at søge. Aktivér dem, og genindlæs siden.",
         "button": "Fortsæt til søgning",
@@ -92,6 +99,7 @@ class SearchChallengeMiddleware(BaseHTTPMiddleware):
             raise ValueError("Search challenge requires a persistent session_secret")
         self.challenge = URLSafeTimedSerializer(secret, salt="maya-search-challenge-v2")
         self.clearance = URLSafeTimedSerializer(secret, salt="maya-search-clearance-v2")
+        self.record_clearance = URLSafeTimedSerializer(secret, salt="maya-record-clearance-v1")
         self.ip_key = hmac.digest(secret.encode(), b"maya-search-ip-v1", "sha256")
         if allowed_ips is not None and (not isinstance(allowed_ips, list) or not all(isinstance(ip, str) for ip in allowed_ips)):
             raise ValueError("search_challenge_allowed_ips must be a list of IP address strings")
@@ -120,13 +128,14 @@ class SearchChallengeMiddleware(BaseHTTPMiddleware):
             return None
         return hmac.new(self.ip_key, str(address).encode(), hashlib.sha256).hexdigest()
 
-    def clearance_rejection_reason(self, request):
-        cookie = request.cookies.get(COOKIE, "")
+    def clearance_rejection_reason(self, request, name=COOKIE):
+        cookie = request.cookies.get(name, "")
         if not cookie:
             return "missing_cookie"
         try:
             fingerprint = self.ip_fingerprint(request)
-            data = self.clearance.loads(cookie, max_age=CLEARANCE_TTL)
+            signer = self.record_clearance if name == RECORD_COOKIE else self.clearance
+            data = signer.loads(cookie, max_age=CLEARANCE_TTL)
             if fingerprint is None:
                 return "missing_client_ip"
             if not isinstance(data, dict) or not isinstance(data.get("ip"), str) or not data["ip"].isascii():
@@ -144,22 +153,28 @@ class SearchChallengeMiddleware(BaseHTTPMiddleware):
         response.set_cookie(name, value, max_age=max_age, httponly=True, secure=request.url.scheme == "https", samesite="lax")
 
     async def dispatch(self, request, call_next):
-        path = request.url.path
+        path = request.scope["path"]
         if path == VERIFY_PATH:
             return await self.verify(request)
-        if path != "/search" and not path.startswith("/search/"):
+        record = RECORD_PATH.fullmatch(path)
+        if not record and path != "/search" and not path.startswith("/search/"):
             return await call_next(request)
         allowlisted = self.client_ip(request) in self.allowed_ips
         reason = None if allowlisted else self.clearance_rejection_reason(request)
+        if record and reason and RECORD_COOKIE in request.cookies:
+            reason = self.clearance_rejection_reason(request, RECORD_COOKIE)
         if reason is None:
             record_challenge_outcome(request, "allowed", "allowlisted_ip" if allowlisted else None)
             response = await call_next(request)
             response.headers["Cache-Control"] = "private, no-store"
             return response
-        if path not in ("/search", "/search/"):
+        target = "/records/" + quote(record[1], safe="") if record else "/search"
+        subpath = record[2] if record else path not in ("/search", "/search/")
+        if subpath:
             record_challenge_outcome(request, "failed", reason)
+            error = "record_verification_required" if record else "search_verification_required"
             return JSONResponse(
-                {"error": "search_verification_required", "challenge_url": "/search"},
+                {"error": error, "challenge_url": target},
                 status_code=403,
                 headers={"Cache-Control": "no-store"},
             )
@@ -173,7 +188,6 @@ class SearchChallengeMiddleware(BaseHTTPMiddleware):
         nonce = request.cookies.get(NONCE_COOKIE, "")
         if len(nonce) != 32:
             nonce = secrets.token_hex(16)
-        target = "/search"
         if request.url.query:
             target += "?" + request.url.query
         token = self.challenge.dumps(
@@ -182,6 +196,12 @@ class SearchChallengeMiddleware(BaseHTTPMiddleware):
         script_nonce = secrets.token_hex(16)
         language = challenge_language(request)
         messages = {key: html.escape(value, quote=True) for key, value in MESSAGES[language].items()}
+        wait_ms = MIN_WAIT * 1000 + 250
+        button = f'<button id="continue-search" type="submit" disabled>{messages["button"]}</button>'
+        if record:
+            wait_ms = 0
+            button = ""
+            messages.update(wait=messages["record_wait"], noscript=messages["record_noscript"], ready="", continuing="")
         response = HTMLResponse(
             f'<!doctype html><html lang="{language}"><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
@@ -195,13 +215,12 @@ class SearchChallengeMiddleware(BaseHTTPMiddleware):
             f'<input type="hidden" name="token" value="{html.escape(token, quote=True)}">'
             '<input type="hidden" name="solution" value="">'
             f'<input type="hidden" id="difficulty" value="{DIFFICULTY}">'
-            f'<input type="hidden" id="wait" value="{MIN_WAIT * 1000 + 250}">'
-            f'<button id="continue-search" type="submit" disabled>{messages["button"]}</button></form>'
+            f'<input type="hidden" id="wait" value="{wait_ms}">'
+            f'{button}</form>'
             f'<script nonce="{script_nonce}">{SCRIPT}</script></main></body></html>',
             headers={
                 "Cache-Control": "no-store",
                 "Content-Language": language,
-                "X-Robots-Tag": "noindex, nofollow",
                 "Referrer-Policy": "same-origin",
                 "Content-Security-Policy": (
                     f"default-src 'none'; script-src 'nonce-{script_nonce}'; style-src 'nonce-{script_nonce}'; "
@@ -209,6 +228,8 @@ class SearchChallengeMiddleware(BaseHTTPMiddleware):
                 ),
             },
         )
+        if not record:
+            response.headers["X-Robots-Tag"] = "noindex, nofollow"
         self.set_cookie(response, request, NONCE_COOKIE, nonce, TOKEN_TTL)
         record_challenge_outcome(request, "issued", reason)
         return response
@@ -230,6 +251,7 @@ class SearchChallengeMiddleware(BaseHTTPMiddleware):
                 record_challenge_outcome(request, "failed", "request_too_large")
                 return PlainTextResponse("Request too large", status_code=413, headers=headers)
             body.extend(chunk)
+        retry = "/search"
         try:
             fields = parse_qs(body.decode("utf-8"), max_num_fields=4)
             (token,) = fields["token"]
@@ -237,6 +259,12 @@ class SearchChallengeMiddleware(BaseHTTPMiddleware):
             if not solution.isascii() or not solution.isdecimal() or len(solution) > 12:
                 raise _ChallengeRejected("invalid_proof")
             data = self.challenge.loads(token, max_age=TOKEN_TTL)
+            target = data["target"]
+            path = target.partition("?")[0]
+            record = re.fullmatch(r"/records/[^/]+", path)
+            if not record and path != "/search":
+                raise _ChallengeRejected("invalid_redirect")
+            retry = target
             fingerprint = self.ip_fingerprint(request)
             if fingerprint is None:
                 raise _ChallengeRejected("missing_client_ip")
@@ -245,31 +273,29 @@ class SearchChallengeMiddleware(BaseHTTPMiddleware):
             if not secrets.compare_digest(data["nonce"], request.cookies.get(NONCE_COOKIE, "")):
                 raise _ChallengeRejected("nonce_mismatch")
             age = time.time() - data["issued"]
-            if age < MIN_WAIT:
+            if age < (0 if record else MIN_WAIT):
                 raise _ChallengeRejected("too_early")
             if age > TOKEN_TTL:
                 raise _ChallengeRejected("expired_challenge")
             digest = hashlib.sha256(f"{token}:{solution}".encode()).hexdigest()
             if not digest.startswith("0" * DIFFICULTY):
                 raise _ChallengeRejected("invalid_proof")
-            target = data["target"]
-            if target != "/search" and not target.startswith("/search?"):
-                raise _ChallengeRejected("invalid_redirect")
         except SignatureExpired:
             return self.verification_failed(request, "expired_challenge")
         except BadData:
             return self.verification_failed(request, "invalid_signature")
         except _ChallengeRejected as exc:
-            return self.verification_failed(request, str(exc))
+            return self.verification_failed(request, str(exc), retry)
         except (ValueError, KeyError, TypeError):
             return self.verification_failed(request, "invalid_request")
         response = RedirectResponse(target, status_code=303, headers=headers)
-        self.set_cookie(response, request, COOKIE, self.clearance.dumps({"ip": fingerprint}), CLEARANCE_TTL)
+        name, signer = (RECORD_COOKIE, self.record_clearance) if record else (COOKIE, self.clearance)
+        self.set_cookie(response, request, name, signer.dumps({"ip": fingerprint}), CLEARANCE_TTL)
         record_challenge_outcome(request, "passed")
         return response
 
     @staticmethod
-    def verification_failed(request, reason):
+    def verification_failed(request, reason, retry="/search"):
         record_challenge_outcome(request, "failed", reason)
         language = challenge_language(request)
         messages = {key: html.escape(value, quote=True) for key, value in MESSAGES[language].items()}
@@ -279,7 +305,7 @@ class SearchChallengeMiddleware(BaseHTTPMiddleware):
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
             f'<title>{messages["failed_title"]}</title><style nonce="{style_nonce}">{STYLE}</style>'
             f'<body><main><h1>{messages["failed_title"]}</h1>'
-            f'<p>{messages["failed"]} <a href="/search">{messages["retry"]}</a>.</p></main></body></html>',
+            f'<p>{messages["failed"]} <a href="{html.escape(retry, quote=True)}">{messages["retry"]}</a>.</p></main></body></html>',
             status_code=400,
             headers={
                 "Cache-Control": "no-store",

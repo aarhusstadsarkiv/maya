@@ -10,7 +10,7 @@ from starlette.middleware import Middleware
 from starlette.responses import PlainTextResponse
 from starlette.routing import Route
 
-from maya.core.search_challenge import COOKIE, NONCE_COOKIE, VERIFY_PATH, SearchChallengeMiddleware
+from maya.core.search_challenge import COOKIE, NONCE_COOKIE, RECORD_COOKIE, VERIFY_PATH, SearchChallengeMiddleware
 
 
 class SearchChallengeTest(IsolatedAsyncioTestCase):
@@ -23,7 +23,7 @@ class SearchChallengeTest(IsolatedAsyncioTestCase):
             return PlainTextResponse("search results")
 
         app = Starlette(
-            routes=[Route("/search", search), Route("/search/json", search), Route("/records/1", search)],
+            routes=[Route("/search", search), Route("/search/json", search), Route("/records/1", search), Route("/", search)],
             middleware=[
                 Middleware(
                     SearchChallengeMiddleware,
@@ -43,9 +43,9 @@ class SearchChallengeTest(IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         await self.client.aclose()
 
-    async def challenge(self):
+    async def challenge(self, path="/search?subjects=3&subjects=64&q=%3Cscript%3E"):
         with patch("maya.core.search_challenge.time.time", return_value=1000):
-            response = await self.client.get("/search?subjects=3&subjects=64&q=%3Cscript%3E")
+            response = await self.client.get(path)
         token = re.search(r'name="token" value="([^"]+)"', response.text)[1]
         solution = next(str(n) for n in range(1000000) if hashlib.sha256(f"{token}:{n}".encode()).hexdigest().startswith("000"))
         return response, {"token": token, "solution": solution}
@@ -63,6 +63,7 @@ class SearchChallengeTest(IsolatedAsyncioTestCase):
         self.assertEqual(self.calls, 0)
         self.assert_outcome("issued", "missing_cookie")
         self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertEqual(response.headers["x-robots-tag"], "noindex, nofollow")
         self.assertIn("script-src 'nonce-", response.headers["content-security-policy"])
         self.assertIn("HttpOnly", response.headers["set-cookie"])
         self.assertIn("Secure", response.headers["set-cookie"])
@@ -79,6 +80,28 @@ class SearchChallengeTest(IsolatedAsyncioTestCase):
         self.assertEqual(response.headers["cache-control"], "private, no-store")
         self.assertEqual(self.calls, 2)
         self.assert_outcome("allowed")
+
+    async def test_record_verification_is_automatic_and_does_not_grant_search(self):
+        path = "/records/1?view=full&x=%23"
+        response, fields = await self.challenge(path)
+        self.assertNotIn("x-robots-tag", response.headers)
+        self.assertNotIn("<button", response.text)
+        self.assertIn('id="wait" value="0"', response.text)
+        self.assertEqual(self.calls, 0)
+        for suffix in ("json", "html"):
+            blocked = await self.client.get(f"/records/1/{suffix}/data")
+            self.assertEqual(blocked.status_code, 403)
+            self.assertEqual(blocked.json()["challenge_url"], "/records/1")
+        response = await self.verify(fields, now=1000)
+        self.assertEqual(response.status_code, 303)
+        self.assertEqual(response.headers["location"], path)
+        with patch("maya.core.search_challenge.time.time", return_value=1001):
+            self.assertEqual((await self.client.get(path)).text, "search results")
+            self.assertIn("<button", (await self.client.get("/search")).text)
+            self.client.cookies.set(COOKIE, self.client.cookies.get(RECORD_COOKIE))
+            self.assertEqual((await self.client.get("/search/json")).status_code, 403)
+            self.transport.client = ("203.0.113.11", 1234)
+            self.assertIn("Checking your browser", (await self.client.get(path)).text)
 
     async def test_wait_is_enforced_on_server(self):
         _, fields = await self.challenge()
@@ -111,7 +134,7 @@ class SearchChallengeTest(IsolatedAsyncioTestCase):
         self.assert_outcome("failed", "missing_cookie")
         self.assertEqual(response.json()["challenge_url"], "/search")
         self.assertEqual(self.calls, 0)
-        self.assertEqual((await self.client.get("/records/1")).text, "search results")
+        self.assertEqual((await self.client.get("/")).text, "search results")
         self.assertEqual(self.events[-1], {})
 
     async def test_clearance_cannot_be_forged_or_reused_after_expiry(self):

@@ -3,6 +3,7 @@ Test of some resources and records
 """
 
 from maya.app import app
+from tests.record_client import get_record
 from maya.core.logging import get_log
 from starlette.testclient import TestClient
 import unittest
@@ -13,8 +14,7 @@ log = get_log()
 
 class TestHTML(unittest.TestCase):
     def test_representations_sejrs_sedler(self):
-        client = TestClient(app)
-        response = client.get("/records/000110411")
+        response = get_record(app, "/records/000110411")
 
         soup = BeautifulSoup(response.content, "html.parser")
         elem = soup.find("div", {"class": "record-sejrs-sedler"})
@@ -22,8 +22,7 @@ class TestHTML(unittest.TestCase):
         self.assertIsNotNone(elem)
 
     def test_representations_image(self):
-        client = TestClient(app)
-        response = client.get("/records/000186239")
+        response = get_record(app, "/records/000186239")
 
         soup = BeautifulSoup(response.content, "html.parser")
 
@@ -46,8 +45,7 @@ class TestHTML(unittest.TestCase):
     #     self.assertIsNotNone(elem)
 
     def test_representations_video(self):
-        client = TestClient(app)
-        response = client.get("/records/000313141")
+        response = get_record(app, "/records/000313141")
 
         soup = BeautifulSoup(response.content, "html.parser")
 

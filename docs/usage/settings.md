@@ -37,8 +37,15 @@ Serve the site over HTTPS and keep `SESSION_SECRET` persistent and identical
 across workers. The challenge expires after five minutes. Visitors need
 JavaScript and cookies. `/search/json` returns HTTP 403 with
 `search_verification_required` until the browser has completed `/search`.
-Other endpoints, including record pages and autocomplete, are unchanged.
-Challenge and verified search responses must not be cached by a shared proxy.
+The same middleware automatically verifies visits to `/records/{id}` before
+loading the record. The browser submits the proof immediately, without a
+button or minimum wait. The separate IP-bound record cookie lasts 30 minutes.
+A search cookie also grants record access. A record cookie grants access
+only to records, including their JSON and HTML subpaths. These subpaths
+return HTTP 403 with `record_verification_required` until verified.
+The same enable flag and office IP exemptions apply to both flows.
+Crawlers and link previews need JavaScript and cookies to read records.
+Challenge and verified search and record responses must not be cached by a shared proxy.
 
 IP binding uses the ASGI client address, also shown in Maya's access logs; it
 does not read forwarded headers directly. Configure Gunicorn/Uvicorn's

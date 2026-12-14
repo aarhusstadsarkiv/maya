@@ -56,8 +56,10 @@ class MiddlewareTest(IsolatedAsyncioTestCase):
                 self.assertIn("504", logger.info.call_args.args[0])
                 self.assertTrue(logger.info.call_args.args[0].endswith("challenge=allowed"))
                 await client.get("/records/1")
+                self.assertTrue(logger.info.call_args.args[0].endswith("challenge=allowed"))
+                await client.get("/")
                 self.assertNotIn("challenge=", logger.info.call_args.args[0])
-                self.assertEqual(logger.info.call_count, 5)
+                self.assertEqual(logger.info.call_count, 6)
                 output = "\n".join(call.args[0] for call in logger.info.call_args_list)
                 for private in (token, cookie, data["nonce"], data["ip"], "test-secret", "must-not-be-logged"):
                     self.assertNotIn(private, output)

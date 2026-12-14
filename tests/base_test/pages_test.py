@@ -3,6 +3,7 @@ Test of some resources and records
 """
 
 from maya.app import app
+from tests.record_client import get_record
 from maya.core.logging import get_log
 from starlette.testclient import TestClient
 import os
@@ -61,13 +62,11 @@ class TestPages(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
 
     def test_record(self):
-        client = TestClient(app)
-        response = client.get("/records/000316141")
+        response = get_record(app, "/records/000316141")
         self.assertEqual(response.status_code, 200)
 
     def test_record_audio(self):
-        client = TestClient(app)
-        response = client.get("/records/000466994")
+        response = get_record(app, "/records/000466994")
         self.assertEqual(response.status_code, 200)
 
     def test_event_teater(self):

@@ -30,6 +30,10 @@
             if (performance.now() - started > 60000) throw new Error('Verification timed out');
             if (solution % 128 === 0) await new Promise(resolve => setTimeout(resolve, 0));
         }
+        if (!continueButton) {
+            form.submit();
+            return;
+        }
         const remaining = Number(document.getElementById('wait').value) - (performance.now() - started);
         if (remaining > 0) await new Promise(resolve => setTimeout(resolve, remaining));
         ready = true;
