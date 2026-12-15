@@ -36,6 +36,45 @@ Indlejrede indstillinger flettes nøgle for nøgle. Hvis du kun angiver
 
 ## settings.yml
 
+### Planlagte job
+
+De eksisterende crontab-linjer kan genbruges. Følgende kommandoer bruger hver sin
+lås under `BASE_DIR/data/locks/` og logger resultatet i `cron.log`, når
+`rotating_file` er aktiveret.
+
+```sh
+.venv/bin/maya refresh-order-records local
+.venv/bin/maya cron local
+.venv/bin/maya update-crawler-ips local
+.venv/bin/maya sitemap local
+.venv/bin/maya cache-cleanup local
+```
+
+Brug samme bruger som i crontab ved manuel kørsel. En ekstra kørsel af samme
+kommando på samme site stopper straks med `status=locked`. Det gælder også
+`sitemap` med forskellige filtre, da de skriver til samme mappe. Låsefilen
+bliver liggende. Operativsystemet frigiver låsen, når processen slutter.
+
+| Exitkode | Betydning |
+| --- | --- |
+| 0 | Jobbet er gennemført |
+| 1 | Jobbet er fejlet helt eller delvist, eller en anden kørsel holder låsen |
+| 2 | Ugyldige argumenter |
+
+Eksempel på en afsluttende logbesked
+
+```text
+job=refresh-order-records status=completed duration=42.310s failed=0 updated=1245
+```
+
+Ved fejl i `cron` fortsætter de uafhængige delopgaver. Tjek loggen før en
+manuel genkørsel, da nogle mails allerede kan være sendt.
+
+Sitemaps genereres i `BASE_DIR/data/sitemap/`. Et tomt resultat afbryder
+udgivelsen. Maya kontrollerer XML-filerne og publicerer delfilerne før
+`/sitemap.xml`. Navnet på hver delfil afhænger af indholdet. Brug altid
+`/sitemap.xml` som indgangspunkt. Ældre delfiler fjernes efter udgivelsen.
+
 ### Sessionscookie
 
 `cookie.secure` er som standard `true`. Behold denne værdi i produktion.

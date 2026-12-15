@@ -1,4 +1,5 @@
 from collections import defaultdict
+from dataclasses import dataclass
 
 from maya.orders import utils_orders
 from maya.database.crud import CRUD, crud_transaction
@@ -754,10 +755,18 @@ async def get_orders_admin(filters: OrderFilter) -> tuple[list, object]:
         return orders, filters
 
 
-async def cron_orders_expire() -> int:
+@dataclass
+class CronFailures:
+    """Optional counter for errors handled within the independent order tasks."""
+
+    count: int = 0
+
+
+async def cron_orders_expire(*, failures: CronFailures | None = None) -> int:
     """
     Complete expired orders and promote the next queued order when relevant.
     """
+    failures = failures or CronFailures()
     runtime.cron_log.info("Starting cron_orders_expire")
     try:
         async with crud_transaction(runtime.orders_url) as crud:
@@ -771,6 +780,7 @@ async def cron_orders_expire() -> int:
             orders_expire = await crud.query(query, params)
             runtime.cron_log.info(f"Found {len(orders_expire)} orders to expire")
     except Exception:
+        failures.count += 1
         runtime.cron_log.exception("Failed to get orders for cron_orders")
         return 0
 
@@ -785,17 +795,19 @@ async def cron_orders_expire() -> int:
                     order["order_id"],
                     utils_orders.ORDER_STATUS.COMPLETED,
                 )
-                num_orders_expired += 1
+            num_orders_expired += 1
         except Exception:
-            runtime.log.exception(f"Failed to update order {order['order_id']} to COMPLETED")
+            failures.count += 1
+            runtime.cron_log.exception(f"Failed to update order {order['order_id']} to COMPLETED")
 
     return num_orders_expired
 
 
-async def cron_renewal_emails() -> int:
+async def cron_renewal_emails(*, failures: CronFailures | None = None) -> int:
     """
     Send grouped renewal emails per user for renewable orders.
     """
+    failures = failures or CronFailures()
     runtime.cron_log.info("Starting cron_renewal_emails")
 
     renewal_orders = []
@@ -827,6 +839,7 @@ ORDER BY o.user_id, o.order_id
 
                 renewal_orders_by_user[order["user_id"]].append(order)
             except Exception:
+                failures.count += 1
                 runtime.cron_log.exception(f"Failed renewal eligibility check for order {order['order_id']}")
 
         for user_id, user_orders in renewal_orders_by_user.items():
@@ -848,6 +861,7 @@ ORDER BY o.user_id, o.order_id
 
                 num_renewal_emails += 1
             except Exception:
+                failures.count += 1
                 runtime.cron_log.exception(f"Failed to send renewal email for user {user_id}")
 
     return num_renewal_emails

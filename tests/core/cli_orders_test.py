@@ -9,7 +9,7 @@ os.environ.setdefault("BASE_DIR", "sites/aarhus")
 os.environ.setdefault("TEST", "TRUE")
 
 from maya.core.dynamic_settings import init_settings
-from maya.commands import cli
+from maya.commands import cli, cron
 
 init_settings()
 
@@ -28,7 +28,7 @@ class TestOrdersCli(unittest.TestCase):
             patch.object(orders_service, "cron_orders_expire", new=AsyncMock(return_value=1)) as expire_mock,
             patch.object(orders_service, "cron_renewal_emails", new=AsyncMock(return_value=1)) as renew_mock,
         ):
-            await cli._run_cron_tasks()
+            await cron._run_cron_tasks()
 
         refresh_mock.assert_not_awaited()
         expire_mock.assert_awaited_once()
@@ -51,12 +51,12 @@ class TestOrdersCli(unittest.TestCase):
     def test_refresh_task_failure_is_logged(self):
         with (
             patch("maya.orders.refresh.cron_refresh_records", new=AsyncMock(side_effect=RuntimeError("Database unavailable"))),
-            patch.object(cli.logger, "exception") as log_exception,
+            self.assertLogs("cron", level="ERROR") as logs,
             patch.dict(os.environ),
         ):
             result = CliRunner().invoke(cli.cli, ["refresh-order-records", "sites/aarhus"])
-        self.assertEqual(result.exit_code, 0, result.output)
-        log_exception.assert_called_once_with("Material refresh task failed")
+        self.assertEqual(result.exit_code, 1, result.output)
+        self.assertIn("Database unavailable", "\n".join(logs.output))
 
 
 if __name__ == "__main__":

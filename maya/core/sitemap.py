@@ -1,12 +1,12 @@
-"""
-Helpers for generating sitemap XML files from paginated proxy record ids.
-Fetches all record ids using the /proxies/view/ids endpoint and generates sitemap XML files in the
-static/sitemap directory.
-"""
+"""Build a complete sitemap before replacing the public index."""
 
 import asyncio
+import re
+from hashlib import sha256
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from urllib.parse import parse_qsl
+from xml.etree import ElementTree
 from xml.sax.saxutils import escape
 
 from maya.core.api import proxies_view_ids_from_list
@@ -30,9 +30,10 @@ def _parse_items(query: str | None = None) -> list[tuple[str, str]]:
 
 
 async def _fetch_all_ids(items: list[tuple[str, str]]) -> list[str]:
-    ids = []
+    ids: list[str] = []
     next_cursor = None
     page_number = 0
+    cursors: set[str] = set()
 
     while True:
         page_items = list(items)
@@ -40,17 +41,23 @@ async def _fetch_all_ids(items: list[tuple[str, str]]) -> list[str]:
             page_items.append(("cursor", next_cursor))
 
         payload = await proxies_view_ids_from_list(page_items)
-        page_ids = payload.get("result", [])
+        page_ids = payload.get("result")
         if not isinstance(page_ids, list):
             raise ValueError("Expected 'result' to be a list in proxy response.")
 
+        if any(not isinstance(item, (str, int)) or not str(item).isascii() or not str(item).isdigit() for item in page_ids):
+            raise ValueError("Invalid record ID in sitemap response.")
+
         page_number += 1
-        ids.extend(page_ids)
+        ids.extend(str(item) for item in page_ids)
         cron_log.info(f"Fetched page {page_number}: {len(page_ids)} ids")
 
         next_cursor = payload.get("next_cursor")
-        if not next_cursor or not page_ids:
+        if not next_cursor:
             break
+        if not page_ids or not isinstance(next_cursor, str) or next_cursor in cursors:
+            raise ValueError("Invalid or repeated cursor in sitemap response.")
+        cursors.add(next_cursor)
 
     return ids
 
@@ -89,50 +96,48 @@ def _build_sitemap_index(host: str, sitemap_names: list[str]) -> str:
 
 
 def _write_output(output_path: Path, content: str) -> None:
-    output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(content, encoding="utf-8")
-
-
-def _clear_existing_sitemaps(output_dir: Path) -> None:
-    output_dir.mkdir(parents=True, exist_ok=True)
-    for path in output_dir.glob("sitemap*.xml"):
-        path.unlink()
-
-
-def _chunk_ids(ids: list[str], chunk_size: int) -> list[list[str]]:
-    return [ids[i : i + chunk_size] for i in range(0, len(ids), chunk_size)]
+    # Check the on-disk XML without keeping a full tree of 50,000 records.
+    for _, element in ElementTree.iterparse(output_path):
+        element.clear()
 
 
 def _write_sitemaps(host: str, ids: list[str], output_dir: Path) -> None:
-    _clear_existing_sitemaps(output_dir)
-    chunks = _chunk_ids(ids, MAX_URLS_PER_SITEMAP)
-    index_path = output_dir / "sitemap.xml"
+    if not ids:
+        raise ValueError("Refusing to publish an empty sitemap.")
+    output_dir.mkdir(parents=True, exist_ok=True)
+    names: list[str] = []
+    # Stage on the same filesystem as the published files for atomic replaces.
+    with TemporaryDirectory(dir=output_dir) as directory:
+        staging = Path(directory)
+        if len(ids) <= MAX_URLS_PER_SITEMAP:
+            index = _build_sitemap(host, ids)
+        else:
+            for start in range(0, len(ids), MAX_URLS_PER_SITEMAP):
+                content = _build_sitemap(host, ids[start : start + MAX_URLS_PER_SITEMAP])
+                digest = sha256(content.encode("utf-8")).hexdigest()[:16]
+                name = f"sitemap-{len(names) + 1:04d}-{digest}.xml"
+                _write_output(staging / name, content)
+                names.append(name)
+            index = _build_sitemap_index(host, names)
+        _write_output(staging / "sitemap.xml", index)
 
-    if len(chunks) <= 1:
-        _write_output(index_path, _build_sitemap(host, ids))
-        cron_log.info(f"Wrote sitemap with {len(ids)} URLs to {index_path}")
-        return
+        # Changed chunks have different names, so partial publication cannot
+        # change the contents referenced by the previous index.
+        for name in names:
+            (staging / name).replace(output_dir / name)
+        (staging / "sitemap.xml").replace(output_dir / "sitemap.xml")
 
-    sitemap_names = []
-    for index, chunk in enumerate(chunks, start=1):
-        sitemap_name = f"sitemap-{index:04d}.xml"
-        sitemap_names.append(sitemap_name)
-        sitemap_path = output_dir / sitemap_name
-        _write_output(sitemap_path, _build_sitemap(host, chunk))
-        cron_log.info(f"Wrote sitemap {sitemap_name} with {len(chunk)} URLs")
-
-    _write_output(index_path, _build_sitemap_index(host, sitemap_names))
-    cron_log.info(f"Wrote sitemap index with {len(sitemap_names)} sitemap files to {index_path}")
+    # Only remove files generated by Maya, including the old numeric names.
+    active = set(names)
+    for path in output_dir.glob("sitemap-*.xml"):
+        if path.name not in active and re.fullmatch(r"sitemap-[0-9]{4,}(?:-[0-9a-f]{16})?\.xml", path.name):
+            path.unlink()
+    cron_log.info("Published %d URLs in %d sitemap file(s)", len(ids), len(names) or 1)
 
 
-def generate_sitemap(query: str | None = None) -> None:
-    try:
-        output_dir = Path(get_base_dir_path("data", "sitemap"))
-        sitemap_path = output_dir / "sitemap.xml"
-        items = _parse_items(query=query)
-        host = settings["client_url"]
-        ids = asyncio.run(_fetch_all_ids(items))
-        _write_sitemaps(host, ids, output_dir)
-        cron_log.info(f"Sitemap written to {sitemap_path}")
-    except Exception:
-        cron_log.exception("Failed to generate sitemap")
+def generate_sitemap(query: str | None = None) -> int:
+    output_dir = Path(get_base_dir_path("data", "sitemap"))
+    ids = asyncio.run(_fetch_all_ids(_parse_items(query)))
+    _write_sitemaps(settings["client_url"].rstrip("/"), ids, output_dir)
+    return len(ids)
