@@ -226,8 +226,8 @@ async def records_get_misc(request: Request):
     if type not in {"record_original", "record", "meta_data", "record_and_types"}:
         raise HTTPException(404, detail="type not found")
 
+    record = await api.proxies_record_get_by_id(request, record_id)
     try:
-        record = await api.proxies_record_get_by_id(request, record_id)
         record_original = copy.deepcopy(record)
 
         record, meta_data, record_and_types = await get_record_data(request, record)

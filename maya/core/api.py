@@ -1,51 +1,93 @@
-"""
-Public API facade for the external web service used by the application.
+"""Stable API for endpoints, site hooks and jobs.
 
-Application code should import this module rather than version-specific API
-modules. Version-specific behavior belongs in focused adapters/helpers and is
-selected at runtime from the configured API profile.
+Domain modules implement the HTTP operations. Keep authentication adapter
+selection and request-local identity helpers here for existing callers.
 """
+
+from time import time
 
 from starlette.requests import Request
-from starlette.exceptions import HTTPException
-from maya.core.api_error import raise_openaws_exception
-from maya.core.api_auth import get_auth_adapter
+
+from maya.api.auth import get_auth_adapter
+from maya.api.client import base_url
+from maya.api.errors import raise_openaws_exception
+from maya.api.mail import mail_post
+from maya.api.records import proxies_record_get_by_id, proxies_resolve
+from maya.api.relations import (
+    proxies_delete_relations,
+    proxies_get_relations,
+    proxies_post_relations,
+)
+from maya.api.resources import proxies_get_resource
+from maya.api.search import (
+    proxies_auto_complete,
+    proxies_records,
+    proxies_records_from_list,
+    proxies_view_ids,
+    proxies_view_ids_from_list,
+)
+from maya.api.users import (
+    get_user_adapter,
+    user_get,
+    user_get_by_uuid,
+    user_permissions_subset,
+    users_data_post,
+    users_delete,
+    users_get,
+    users_patch_permissions,
+    users_permissions,
+)
+from maya.core import api_client, user
 from maya.core.api_request import get_auth_headers
-from maya.core.api_user import get_user_adapter
-from maya.core import api_client
-from maya.core import user, proxy_cache
-from maya.core.dynamic_settings import settings
-from maya.core import query
-from maya.core.logging import get_log
-from maya.cache import record_key, resource_key
-from maya.core.proxy_validation import validate_proxy_id, validate_resource_path
-from maya.core.search_query import get_api_search_query, prepare_search_request
-from urllib.parse import quote
-import typing
-from time import time
-import json
-
-log = get_log()
 
 
-base_url = str(settings["api_base_url"])
+__all__ = [
+    "auth_forgot_password",
+    "auth_login_post",
+    "auth_logout",
+    "auth_register_post",
+    "auth_request_verify_post",
+    "auth_reset_password_post",
+    "auth_verify_post",
+    "base_url",
+    "get_auth_adapter",
+    "get_auth_headers",
+    "get_time_used",
+    "get_user_adapter",
+    "has_permission",
+    "is_logged_in",
+    "mail_post",
+    "me_get",
+    "me_permissions",
+    "me_verified",
+    "proxies_auto_complete",
+    "proxies_delete_relations",
+    "proxies_get_relations",
+    "proxies_get_resource",
+    "proxies_post_relations",
+    "proxies_record_get_by_id",
+    "proxies_records",
+    "proxies_records_from_list",
+    "proxies_resolve",
+    "proxies_view_ids",
+    "proxies_view_ids_from_list",
+    "raise_openaws_exception",
+    "update_request_state_me",
+    "user_get",
+    "user_get_by_uuid",
+    "user_permissions_subset",
+    "users_data_post",
+    "users_delete",
+    "users_get",
+    "users_me_get",
+    "users_patch_permissions",
+    "users_permissions",
+]
 
 
-def get_time_used(request: Request) -> typing.Any:
-    """
-    Get some statistics about the time spend on the request.\n
-    This meassures time spend in a single request. Excluded is docorators to the endpoints.
-    """
-    time_begin = request.state.time_begin
-    time_end = time()
-
-    total_time_request = time_end - time_begin
-    time_table = {
-        "api_calls": api_client.get_time_used(),
-        "total_time_request": total_time_request,
-    }
-
-    return time_table
+def get_time_used(request: Request) -> dict:
+    """Combine API timings with elapsed request time."""
+    return {"api_calls": api_client.get_time_used(), "total_time_request": time() - request.state.time_begin}
 
 
 async def auth_login_post(request: Request):
@@ -93,157 +135,6 @@ def update_request_state_me(request: Request, me: dict) -> dict:
     return me
 
 
-async def users_data_post(request: Request, id: str, data: dict):
-    """
-    POST user data to the api in order to update the user
-    """
-
-    async with api_client.get_async_client() as client:
-        url = base_url + f"/users/{id}/data"
-        headers = get_auth_headers(request, {"Content-Type": "application/json", "Accept": "application/json"})
-        response = await client.post(url, json=data, headers=headers)
-
-        if not response.is_success:
-            json_response = response.json()
-            raise_openaws_exception(response.status_code, json_response)
-
-        return response.json()
-
-
-async def users_get(request: Request, query_str: str) -> dict:
-    """
-    GET all users from the api:
-    """
-
-    headers = get_auth_headers(request, {"Accept": "application/json"})
-
-    url = f"{base_url}/users/?{query_str}"
-    async with api_client.get_async_client() as client:
-        response = await client.get(
-            url=url,
-            follow_redirects=True,
-            headers=headers,
-        )
-
-        if not response.is_success:
-            json_response = response.json()
-            raise_openaws_exception(response.status_code, json_response)
-
-        return response.json()
-
-
-async def users_permissions(request: Request) -> dict:
-    """
-    GET all permissions available from the api
-    """
-    headers = get_auth_headers(request, {"Accept": "application/json"})
-    url = base_url + "/users/permissions"
-
-    async with api_client.get_async_client() as client:
-        response = await client.get(
-            url=url,
-            follow_redirects=True,
-            headers=headers,
-        )
-
-        if not response.is_success:
-            json_response = response.json()
-            raise_openaws_exception(response.status_code, json_response)
-
-        return response.json()
-
-
-async def user_get(request: Request) -> dict:
-    """
-    GET single user from the api by uuid
-    """
-
-    uuid = request.path_params["uuid"]
-    return await user_get_by_uuid(request, uuid)
-
-
-async def user_get_by_uuid(request: Request, uuid: str) -> dict:
-    """
-    GET single user from the api by uuid
-    """
-
-    headers = get_auth_headers(request, {"Accept": "application/json"})
-    url = base_url + "/users/" + uuid
-
-    async with api_client.get_async_client() as client:
-        response = await client.get(
-            url=url,
-            follow_redirects=True,
-            headers=headers,
-        )
-
-        if not response.is_success:
-            json_response = response.json()
-            raise_openaws_exception(response.status_code, json_response)
-
-        return response.json()
-
-
-async def user_permissions_subset(request: Request):
-    """ "
-    Only a subset of permissions are editable. This function returns the editable permissions as a list.\n
-     [{'name': 'read', 'grant_id': 7, 'entity_id': None}, {'name': 'hard_delete', 'grant_id': 9, 'entity_id': None}]
-    """
-    permissions = await users_permissions(request)
-    editable_permissions: list = ["guest", "user", "researcher", "admin", "employee", "root"]
-    used_permissions = [p for p in permissions if p["name"] in editable_permissions]
-    used_permissions = sorted(used_permissions, key=lambda x: x["grant_id"], reverse=False)
-    return used_permissions
-
-
-async def users_patch_permissions(request: Request) -> typing.Any:
-    """
-    PATCH a user from the api
-    """
-    used_permissions = await user_permissions_subset(request)
-    data = await request.form()
-
-    uuid = request.path_params["uuid"]
-    grant_id = data.get("grant_id", "0")
-
-    # assert grant_id is a string. To satisfy mypy
-    assert isinstance(grant_id, str)
-
-    user_permission = [p for p in used_permissions if p["grant_id"] == int(grant_id)]
-    headers = get_auth_headers(request, {"Content-Type": "application/json", "Accept": "application/json"})
-    url = base_url + "/users/" + uuid + "/permissions"
-
-    async with api_client.get_async_client() as client:
-        response = await client.patch(
-            url=url,
-            follow_redirects=True,
-            headers=headers,
-            json=user_permission,
-        )
-
-        if response.is_success:
-            return response.json()
-        else:
-            response.raise_for_status()
-
-
-async def users_delete(request: Request) -> typing.Any:
-    """
-    DELETE a user from the api
-    """
-    uuid = request.path_params["uuid"]
-
-    async with api_client.get_async_client() as client:
-        url = base_url + "/users/" + uuid
-        headers = get_auth_headers(request, {"Accept": "application/json"})
-        response = await client.delete(url, headers=headers)
-
-        if response.is_success:
-            return response.json()
-        else:
-            response.raise_for_status()
-
-
 async def auth_forgot_password(request: Request) -> None:
     """
     POST an email to the api in order to reset the password
@@ -265,280 +156,35 @@ async def auth_request_verify_post(request: Request) -> None:
     await get_auth_adapter().request_verify(request)
 
 
-async def is_logged_in(request: Request) -> bool:
-    """
-    Check if the current user is logged in.
-    """
+async def _current_user(request: Request) -> dict | None:
+    """Optional identity for public pages when a session is unavailable."""
     try:
-        await users_me_get(request)
-        return True
-
+        return await users_me_get(request)
     except Exception:
-        return False
+        return None
+
+
+async def is_logged_in(request: Request) -> bool:
+    return await _current_user(request) is not None
 
 
 async def me_get(request: Request) -> dict:
-    """
-    GET the user data if logged in. Or except and return an empty user dict.\n
-    This is used when we need to know if a user is logged in or not - wihtout\n
-    raising an exception
-    """
-    try:
-        me: dict = await users_me_get(request)
-        return me
-
-    except Exception:
-        return {}
+    return await _current_user(request) or {}
 
 
 async def me_permissions(request: Request) -> list[str]:
-    """
-    GET a list of permissions that the current user has.\n
-    ['root', 'admin', 'employee', 'user', 'guest'] and\n
-    ['soft_delete', 'researcher', 'hard_delete', 'read', 'update', 'create', 'restore', 'scoped_read',]
-    """
+    me = await _current_user(request)
+    if not me:
+        return []
     try:
-        me = await users_me_get(request)
         return user.permissions_from_me(me)
-    except Exception:
+    except (KeyError, TypeError, ValueError):
         return []
 
 
 async def me_verified(request: Request) -> bool:
-    try:
-        me = await users_me_get(request)
-        verified = me["is_verified"]
-        if verified:
-            return True
-    except Exception:
-        pass
-    return False
+    return bool((await me_get(request)).get("is_verified"))
 
 
 async def has_permission(request: Request, permission: str) -> bool:
-    """
-    Check if the current user has a specific permission.
-    """
-    user_permissions_list = await me_permissions(request)
-    return permission in user_permissions_list
-
-
-async def _get_public_proxy(request: Request, path: str, key: str) -> typing.Any:
-    enabled = bool(proxy_cache.database_url) and proxy_cache.cache_lifetime(key) is not None
-    use_cache = enabled and not await is_logged_in(request)
-    if use_cache:
-        cached = await proxy_cache.proxy_cache_get(key)
-        request.state.proxy_cache = "hit" if cached is not None else "miss"
-        if cached is not None:
-            return cached
-
-    async with api_client.get_async_client() as client:
-        response = await client.get(base_url + path, headers={"Accept": "application/json"})
-        if response.status_code == 404:
-            raise HTTPException(404)
-        response.raise_for_status()
-        data = response.json()
-        if use_cache:
-            await proxy_cache.proxy_cache_set(key, data)
-        return data
-
-
-async def proxies_record_get_by_id(request: Request, record_id: str) -> typing.Any:
-    validate_proxy_id(record_id)
-    return await _get_public_proxy(request, f"/proxy/records/{record_id}", record_key(record_id))
-
-
-async def proxies_records(request: Request, query_params_before_search: typing.Optional[list] = None) -> typing.Any:
-    """
-    GET search results from the api
-
-    """
-    query_params_before_search = get_api_search_query(query_params_before_search or [])
-
-    query_str = query.get_str_from_list(query_params_before_search)
-    query_str = quote(query_str)
-
-    async with api_client.get_async_client() as client:
-        url = base_url + "/proxy/records?params=" + query_str
-        response = await client.get(url)
-
-        if response.is_success:
-            return response.json()
-        else:
-            response.raise_for_status()
-
-
-async def proxies_get_resource(request, type: str, id: str) -> typing.Any:
-    validate_resource_path(type, id)
-    return await _get_public_proxy(request, f"/proxy/{type}/{id}", resource_key(type, id))
-
-
-async def proxies_get_relations(request: Request, type: str, id: str) -> typing.Any:
-    """
-    GET relations from the api
-    """
-
-    validate_resource_path(type, id, allow_records=True)
-    async with api_client.get_async_client() as client:
-        url = base_url + f"/proxy/{type}/{id}/relations"
-        response = await client.get(url)
-        if response.is_success:
-            return response.json()
-        else:
-            response.raise_for_status()
-
-
-async def proxies_post_relations(request: Request):
-    """
-    POST a new relation
-    """
-
-    form_data = await request.form()
-
-    async with api_client.get_async_client() as client:
-        url = base_url + "/proxy/relations"
-        headers = {"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"}
-        headers = get_auth_headers(request, headers)
-
-        response = await client.post(url, data=form_data, headers=headers)
-        if response.is_success:
-            return response.json()
-        else:
-            json_response = response.json()
-            raise_openaws_exception(response.status_code, json_response)
-
-
-async def proxies_delete_relations(request: Request):
-    """
-    DELETE a relation
-    """
-    rel_id = request.path_params.get("rel_id", "")
-
-    async with api_client.get_async_client() as client:
-        url = base_url + "/proxy/relations/" + rel_id
-
-        headers = get_auth_headers(request, {"Accept": "application/json"})
-        response = await client.delete(url, headers=headers)
-        if response.is_success:
-            return response.json()
-        else:
-            json_response = response.json()
-            raise_openaws_exception(response.status_code, json_response)
-
-
-async def proxies_records_from_list(request, query_params) -> typing.Any:
-    """
-    GET search results from the api
-    """
-    return await proxies_records(request, query_params)
-
-
-async def proxies_auto_complete(request: Request, query_params: list = []) -> typing.Any:
-    """
-    Fetch auto complete data from the api\n
-    Test data is used for now
-    """
-
-    q = request.query_params["q"]
-    query_params.append(("t", q))
-
-    query_str = query.get_str_from_list(query_params)
-    auto_complete_url = f"https://aarhusiana.appspot.com/autocomplete_v3?{query_str}"
-
-    async with api_client.get_async_client() as client:
-        response = await client.get(auto_complete_url)
-        if response.is_success:
-            return response.json()["result"]
-        else:
-            response.raise_for_status()
-
-
-async def proxies_resolve(request: Request, ids=[]) -> typing.Any:
-    """
-    Resolve directly from a proxy endpoint\n
-    This means only getting some record data, but for multiple records
-    """
-
-    # zfill to 9 digits
-    ids = [str(i).zfill(9) for i in ids]
-
-    # ids needs to be a list dumped to json
-    ids = json.dumps(ids)
-
-    url = "https://openaws.appspot.com/resolve_records_v2"
-    data = {"view": "record", "oasid": ids}
-
-    async with api_client.get_async_client() as client:
-        response = await client.post(url, data=data)
-
-        if response.is_success:
-            result_json = response.json()
-            if "result" not in result_json:
-                return []
-
-            result = result_json["result"]
-
-            # The result is not sorted by the order of the initial given ids
-            # Sort the result by the order of the initial given ids
-            # This does not fail if the id is not found in the result
-            result = sorted(result, key=lambda x: ids.index(x["id"]))
-            return result
-        else:
-            response.raise_for_status()
-
-
-async def proxies_view_ids(request: Request) -> typing.Any:
-    """
-    Endpoint for getting ids from the api
-    E.g. http://localhost:5555/search?content_types=100&view=ids&size=1000
-    Given is also a cursor:
-    http://localhost:5555/search?cursor=Vdpe3o4YQW9KK3pNeERLVEF3TURBd05URTFOZz098gc&view=ids
-    Output is JSON with the ids:
-    {"result":["000110308","000249018"],"next_cursor":"VVeIkIMYQW9KMXR1TXRLVEF3TURJME9UQXhPQT09Cg","status_code":0}
-
-
-    """
-    items = await prepare_search_request(request, ids_view=True)
-    return await proxies_view_ids_from_list(items)
-
-
-async def proxies_view_ids_from_list(items: list) -> typing.Any:
-    """
-    Get all ids from the api
-    """
-    items = get_api_search_query(items, ids_view=True)
-    query_str = quote(query.get_str_from_list(items))
-
-    async with api_client.get_async_client() as client:
-        url = base_url + "/proxy/records?params=" + query_str
-        response = await client.get(url)
-
-        if response.is_success:
-            records = response.json()
-            records["status_code"] = 0
-            return records
-        else:
-            response.raise_for_status()
-
-
-async def mail_post(data: dict) -> typing.Any:
-    """
-    POST /v1/operations/mail
-    """
-
-    if settings.get("send_mail_disabled"):
-        log.info("send_mail_disabled is set to True. Mail was NOT sent.")
-        return
-
-    async with api_client.get_async_client() as client:
-        url = base_url + "/operations/mail"
-        headers = {"Content-Type": "application/json", "Accept": "application/json"}
-        response = await client.post(url, json=data, headers=headers)
-
-        if response.is_success:
-            return response.json()
-        else:
-
-            # TODO: Check for error message in response
-            log.error(response.json())
-            response.raise_for_status()
+    return permission in await me_permissions(request)

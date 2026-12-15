@@ -76,6 +76,25 @@ class PublicProxyValidationTest(IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 404, path)
         self.assertEqual(self.backend_requests, [], path)
 
+    async def test_record_errors_keep_status_without_repeating_the_api_call(self):
+        await self.verify_record_access()
+        for suffix in ("", "/json/record_original"):
+            for upstream, expected in ((404, 404), (200, 502), (503, 503)):
+                with self.subTest(suffix=suffix, status=upstream):
+                    with (
+                        patch(
+                            "maya.api.client.request",
+                            return_value=httpx2.Response(
+                                upstream, text="private body", request=httpx2.Request("GET", "https://api.example/records/123")
+                            ),
+                        ) as fetch,
+                        patch("maya.core.exception_handlers.log"),
+                    ):
+                        response = await self.client.get("/records/123" + suffix)
+                        self.assertEqual(response.status_code, expected)
+                        self.assertNotIn("private body", response.text)
+                        fetch.assert_awaited_once()
+
     async def test_original_encoded_dot_bypass_never_reaches_backend(self):
         await self.assert_rejected_without_backend("/%2e%2e/users/json/api")
 

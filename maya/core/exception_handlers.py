@@ -11,6 +11,7 @@ Each handler is responsible for logging, generating a user-friendly error page o
 and providing relevant context to the frontend or API client.
 """
 
+from maya.api.errors import InvalidApiResponse
 from starlette.exceptions import HTTPException
 from starlette.responses import RedirectResponse, JSONResponse
 from starlette.requests import Request
@@ -80,88 +81,66 @@ async def invalid_search_query(request: Request, exc: SearchQueryError):
     return templates.TemplateResponse(request, "errors/default.html", context, status_code=400, headers=headers)
 
 
+def _api_failure(request: Request, exc: Exception, status: int, title: str, message: str, event: str):
+    """Render upstream failures without depending on another API call."""
+    log.exception(event, extra={"client_ip": get_request_client_ip(request), "error_code": status, "error_url": str(request.url)})
+    context = get_error_context(
+        request,
+        {
+            "title": title,
+            "status_code": status,
+            "human_error": message,
+            "exc": exc,
+            "exc_traceback": traceback.format_exc(),
+        },
+    )
+    return templates.TemplateResponse(request, "errors/default.html", context, status_code=status)
+
+
 async def http_status_error(request: Request, exc: HTTPStatusError):
-    """
-    Any HTTP status error that is not caught by the application.
-    """
-
-    exc_traceback = traceback.format_exc()
-    title = f"{exc.response.status_code}. {translate('Error. Request Error')}"
-    context_values = {
-        "title": title,
-        "status_code": exc.response.status_code,
-        "human_error": (
-            "Der skete en fejl, da systemet hentede data fra et API. " "Fejlen er blevet logget, og vi vil kigge på det hurtigst muligt."
-        ),
-        "exc": exc,
-        "exc_traceback": exc_traceback,
-    }
-
-    extra = {
-        "client_ip": get_request_client_ip(request),
-        "error_code": exc.response.status_code,
-        "error_url": str(request.url),
-    }
-    log.exception("HTTP status error", extra=extra)
-    context = await get_context(request, context_values=context_values)
-    return templates.TemplateResponse(request, "errors/default.html", context, status_code=exc.response.status_code)
+    status = exc.response.status_code
+    return _api_failure(
+        request,
+        exc,
+        status,
+        f"{status}. {translate('Error. Request Error')}",
+        "Der skete en fejl, da systemet hentede data fra et API. Fejlen er blevet logget, og vi vil kigge på det hurtigst muligt.",
+        "HTTP status error",
+    )
 
 
 async def http_connect_error(request: Request, exc: ConnectError):
-    """Return Bad Gateway when a connection to an external API fails."""
-    status_code = 502
-    context_values = {
-        "title": "502 Bad Gateway",
-        "status_code": status_code,
-        "human_error": (
-            "Der kunne ikke oprettes forbindelse til et API. "
-            "Fejlen er blevet logget, og vi vil kigge på det hurtigst muligt."
-        ),
-        "exc": exc,
-        "exc_traceback": traceback.format_exc(),
-    }
-    log.exception(
+    return _api_failure(
+        request,
+        exc,
+        502,
+        "502 Bad Gateway",
+        "Der kunne ikke oprettes forbindelse til et API. Fejlen er blevet logget, og vi vil kigge på det hurtigst muligt.",
         "HTTP connection error",
-        extra={
-            "client_ip": get_request_client_ip(request),
-            "error_code": status_code,
-            "error_url": str(request.url),
-        },
     )
-    # The backend may be unavailable, so rendering must not make more API calls.
-    context = get_error_context(request, context_values)
-    return templates.TemplateResponse(request, "errors/default.html", context, status_code=status_code)
+
+
+async def invalid_api_response(request: Request, exc: InvalidApiResponse):
+    return _api_failure(
+        request,
+        exc,
+        502,
+        "502 Bad Gateway",
+        "Systemet modtog et ugyldigt svar fra et API. Prøv igen senere.",
+        "Invalid API response",
+    )
 
 
 async def http_timeout_error(request: Request, exc: TimeoutException):
-    """
-    Any HTTPX2 timeout error (connect/read/write/pool) when calling external APIs.
-    """
-
-    exc_traceback = traceback.format_exc()
-    status_code = 504  # TimeoutException has no response status; return Gateway Timeout.
-
-    context_values = {
-        "title": f"{status_code}. {translate('Error. Request Timeout')}",
-        "status_code": status_code,
-        "human_error": (
-            "Der skete en fejl, da systemet hentede data fra et API. "
-            "Forespørgslen tog for lang tid og blev afbrudt. Fejlen er blevet logget, "
-            "og vi vil kigge på det hurtigst muligt."
-        ),
-        "exc": exc,
-        "exc_traceback": exc_traceback,
-    }
-
-    extra = {
-        "client_ip": get_request_client_ip(request),
-        "error_code": status_code,
-        "error_url": str(request.url),
-    }
-    log.exception("HTTP timeout error", extra=extra)
-
-    context = await get_context(request, context_values=context_values)
-    return templates.TemplateResponse(request, "errors/default.html", context, status_code=status_code)
+    return _api_failure(
+        request,
+        exc,
+        504,
+        f"504. {translate('Error. Request Timeout')}",
+        "Der skete en fejl, da systemet hentede data fra et API. Forespørgslen tog for lang tid og blev afbrudt. "
+        "Fejlen er blevet logget, og vi vil kigge på det hurtigst muligt.",
+        "HTTP timeout error",
+    )
 
 
 async def server_error(request: Request, exc: Exception):
@@ -207,6 +186,7 @@ exception_handlers = {
     404: not_found,
     500: server_error,
     SearchQueryError: invalid_search_query,
+    InvalidApiResponse: invalid_api_response,
     HTTPStatusError: http_status_error,
     ConnectError: http_connect_error,
     TimeoutException: http_timeout_error,
