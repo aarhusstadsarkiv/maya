@@ -15,10 +15,10 @@ invalid_user = "bad.mail@test.com"
 invalid_password = "bad_password"
 
 correct_login = {
-    "username": valid_user,
+    "email": valid_user,
     "password": valid_password,
 }
-incorrect_login = {"username": invalid_user, "password": invalid_password}
+incorrect_login = {"email": invalid_user, "password": invalid_password}
 headers = {"origin": "http://testserver"}
 """
 User already exists. At some point we should test with a user that does not exist.
@@ -36,19 +36,21 @@ class TestAuth(unittest.TestCase):
     def test_login_post_correct(self):
         client = TestClient(app, headers=headers)
 
-        # Sometimes login credential uses "email" and sometimes "username" ... this is a bit confusing
-        login = {"email": valid_user, "password": valid_password}
-        response = client.post("/auth/login", data=login, follow_redirects=True)  # type: ignore
+        response = client.post("/auth/login", data=correct_login, follow_redirects=True)  # type: ignore
         expect_json = {"error": False, "redirect": "/search"}
         log.debug(f"Response JSON: {response.json()}")
         self.assertEqual(response.json(), expect_json)
 
     def test_login_post_incorrect(self):
-
         client = TestClient(app, headers=headers)
         response = client.post("/auth/login", data=incorrect_login, follow_redirects=True)  # type: ignore
         expect_json = {"message": "Email eller password er ikke korrekt.", "error": True}
         self.assertEqual(response.json(), expect_json)
+
+    def test_login_post_missing_email(self):
+        client = TestClient(app, headers=headers)
+        response = client.post("/auth/login", data={"password": invalid_password})
+        self.assertEqual(response.json(), {"message": "E-mail og password skal udfyldes for at logge ind.", "error": True})
 
     def test_logout_get(self):
         client = TestClient(app)
@@ -64,7 +66,7 @@ class TestAuth(unittest.TestCase):
         client = TestClient(app, headers=headers)
         data = {
             "display_name": "test",
-            "email": correct_login["username"],
+            "email": correct_login["email"],
             "password": correct_login["password"],
             "password_2": correct_login["password"],
         }
@@ -101,12 +103,11 @@ class TestAuth(unittest.TestCase):
         self.assertEqual(response.url, "http://testserver/auth/login")
 
     def test_me_loggedin_get(self):
-        client = TestClient(app, headers=headers)
-        response = client.post(
-            "/auth/login",
-            data=correct_login,
-        )  # type: ignore
-        response = client.get("/auth/me")
+        base_url = "https://testserver"
+        client = TestClient(app, base_url=base_url, headers={"origin": base_url})
+        response = client.post("/auth/login", data=correct_login)
+        self.assertFalse(response.json()["error"])
+        response = client.get("/auth/me", follow_redirects=False)
         self.assertEqual(response.status_code, 200)
 
     def test_me_not_logged_in_get(self):
