@@ -25,7 +25,6 @@ log_handlers:
 cookie:
   name: session
   lifetime: 3600
-  httponly: true
   secure: true
   samesite: lax
 

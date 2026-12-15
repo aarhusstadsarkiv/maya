@@ -7,7 +7,6 @@ from typing import NotRequired
 class CookieSettings(TypedDict, total=False):
     name: str
     lifetime: int  # seconds
-    httponly: bool
     secure: bool
     samesite: Literal["lax", "strict", "none"]
 

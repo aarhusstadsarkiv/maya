@@ -36,6 +36,13 @@ Indlejrede indstillinger flettes nøgle for nøgle. Hvis du kun angiver
 
 ## settings.yml
 
+### Sessionscookie
+
+`cookie.secure` er som standard `true`. Behold denne værdi i produktion.
+Hvis du udvikler lokalt over HTTP, kan du sætte `cookie.secure` til `false`
+i `settings_local.yml`. Starlette sætter altid `HttpOnly` på sessionscookien.
+Den tidligere indstilling `cookie.httponly` ignoreres og kan fjernes.
+
 ### Open Graph and record caching
 
 Public record, resource and information pages include Open Graph metadata.

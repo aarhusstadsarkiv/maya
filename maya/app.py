@@ -11,7 +11,7 @@ validate_settings(settings)
 from maya.core.logging import get_log
 from starlette.applications import Starlette
 from maya.routes import get_app_routes
-from maya.core.middleware import middleware
+from maya.middleware import build_middleware
 from maya.core.exception_handlers import exception_handlers
 from maya.core.hooks import get_hooks
 from maya.core.paths import get_data_dir_path
@@ -52,7 +52,7 @@ async def lifespan(app):
 
 app = Starlette(
     debug=settings["debug"],  # type: ignore
-    middleware=middleware,
+    middleware=build_middleware(settings),
     routes=routes,
     exception_handlers=exception_handlers,  # type: ignore
     lifespan=lifespan,

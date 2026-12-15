@@ -113,7 +113,7 @@ class PublicProxyValidationTest(IsolatedAsyncioTestCase):
 
     async def test_resource_cache_is_scoped_by_type_and_bypassed_for_signed_in_visitors(self):
         self.enterContext(patch.object(proxy_cache, "RESOURCE_CACHE_EXPIRE", 60))
-        with patch("maya.core.middleware.access_log") as logger:
+        with patch("maya.middleware.access_log.access_log") as logger:
             for outcome in ("miss", "hit"):
                 response = await self.client.get("/people/000123/json/api")
                 self.assertEqual(response.status_code, 200)

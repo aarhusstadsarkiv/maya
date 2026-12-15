@@ -14,7 +14,6 @@ settings: dict[str, typing.Any] = {
     "cookie": {
         "name": "session",
         "lifetime": 3600,  # seconds
-        "httponly": True,
         "secure": True,
         "samesite": "lax",
     },

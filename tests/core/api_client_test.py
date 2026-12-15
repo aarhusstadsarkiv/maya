@@ -123,7 +123,7 @@ class TestApiClient(IsolatedAsyncioTestCase):
                 "AsyncClient",
                 side_effect=lambda **kwargs: client_class(transport=httpx2.MockTransport(upstream), **kwargs),
             ),
-            patch("maya.core.middleware.log") as log,
+            patch("maya.middleware.request.log") as log,
         ):
             async with api_client.client_lifespan():
                 async with client_class(transport=httpx2.ASGITransport(app=app), base_url="http://testserver") as client:

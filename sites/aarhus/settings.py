@@ -11,7 +11,6 @@ settings: Settings = {
     "cookie": {
         "name": "session",
         "lifetime": 3600 * 24,
-        "httponly": True,
         "secure": True,
         "samesite": "lax",
     },

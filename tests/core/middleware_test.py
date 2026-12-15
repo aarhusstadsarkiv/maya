@@ -3,7 +3,7 @@ import hashlib
 import os
 import re
 from types import SimpleNamespace
-from unittest import IsolatedAsyncioTestCase
+from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import AsyncMock, patch
 
 from starlette.datastructures import URL
@@ -13,6 +13,64 @@ os.environ.setdefault("BASE_DIR", "sites/aarhus")
 from maya.core.logging_context import get_client_ip
 from maya.core.middleware import AccessLogMiddleware, ConcurrencyLimitMiddleware, SameOriginMiddleware
 from maya.core.search_challenge import COOKIE, VERIFY_PATH, SearchChallengeMiddleware
+from maya.core.dynamic_settings import settings
+from maya.middleware import build_middleware
+
+
+class MiddlewareStackTest(TestCase):
+    def test_stack_order_for_all_optional_layers(self):
+        for challenge in (False, True):
+            for timings in (False, True):
+                with self.subTest(challenge=challenge, timings=timings):
+                    stack = build_middleware(dict(settings, search_challenge_enabled=challenge, log_api_calls=timings))
+                    expected = ["AccessLogMiddleware", "ConcurrencyLimitMiddleware", "RequestBeginMiddleware"]
+                    if challenge:
+                        expected.append("SearchChallengeMiddleware")
+                    if timings:
+                        expected.append("ApiLogMiddleware")
+                    expected.extend(
+                        [
+                            "GZipMiddleware",
+                            "CORSMiddleware",
+                            "CSPMiddleware",
+                            "SameOriginMiddleware",
+                            "SessionMiddleware",
+                            "BeforeResponseMiddleware",
+                            "NoCacheMiddleware",
+                        ]
+                    )
+                    self.assertEqual([entry.cls.__name__ for entry in stack], expected)
+
+    def test_build_uses_supplied_settings(self):
+        from maya.core.open_graph import challenge_head
+
+        config = dict(
+            settings,
+            session_secret="test-only",
+            search_challenge_enabled=True,
+            record_challenge_trusted_crawlers=["bingbot"],
+            search_challenge_allowed_ips=["192.0.2.1"],
+            cookie=dict(settings["cookie"], name="custom", lifetime=123, httponly=False, secure=True),
+        )
+        stack = {entry.cls.__name__: entry.kwargs for entry in build_middleware(config)}
+        gate = stack["SearchChallengeMiddleware"]
+        self.assertEqual(gate["trusted_crawlers"], ["bingbot"])
+        self.assertEqual(gate["allowed_ips"], ["192.0.2.1"])
+        self.assertEqual(gate["secret"], "test-only")
+        self.assertIs(gate["record_head"], challenge_head)
+        session = stack["SessionMiddleware"]
+        self.assertEqual(session["session_cookie"], "custom")
+        self.assertEqual(session["secret_key"], "test-only")
+        self.assertEqual(session["max_age"], 123)
+        self.assertTrue(session["https_only"])
+
+    def test_legacy_imports_reference_the_same_classes(self):
+        from maya.core.middleware import middleware
+        from maya.middleware.challenge import SearchChallengeMiddleware as Challenge
+
+        self.assertIs(Challenge, SearchChallengeMiddleware)
+        self.assertIs(middleware[0].cls, AccessLogMiddleware)
+        self.assertEqual([entry.cls for entry in middleware], [entry.cls for entry in build_middleware(settings)])
 
 
 class FakeRequest:
@@ -22,6 +80,31 @@ class FakeRequest:
 
 
 class MiddlewareTest(IsolatedAsyncioTestCase):
+    async def test_session_cookie_flags(self):
+        from http.cookies import SimpleCookie
+
+        import httpx2
+        from starlette.applications import Starlette
+        from starlette.responses import PlainTextResponse
+        from starlette.routing import Route
+
+        from maya.middleware.session import session_middleware
+
+        async def start_session(request):
+            request.session["active"] = True
+            return PlainTextResponse("OK")
+
+        for secure in (True, False):
+            with self.subTest(secure=secure):
+                cookie = dict(settings["cookie"], name="custom", secure=secure, httponly=not secure)
+                config = dict(settings, session_secret="test-only", cookie=cookie)
+                app = Starlette(routes=[Route("/", start_session)], middleware=[session_middleware(config)])
+                async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="https://testserver") as client:
+                    response = await client.get("/")
+                session = SimpleCookie(response.headers["set-cookie"])["custom"]
+                self.assertTrue(session["httponly"])
+                self.assertEqual(bool(session["secure"]), secure)
+
     async def test_challenge_outcomes_in_real_access_log_without_tokens(self):
         import httpx2
         from starlette.applications import Starlette
@@ -37,7 +120,7 @@ class MiddlewareTest(IsolatedAsyncioTestCase):
             routes=[Route("/search", search), Route("/records/1", search)],
             middleware=[Middleware(AccessLogMiddleware), Middleware(SearchChallengeMiddleware, secret="test-secret")],
         )
-        with patch("maya.core.middleware.access_log") as logger:
+        with patch("maya.middleware.access_log.access_log") as logger:
             async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="https://testserver") as client:
                 page = await client.get("/search?q=archive")
                 self.assertIn("challenge=issued reason=missing_cookie", logger.info.call_args.args[0])
@@ -76,7 +159,7 @@ class MiddlewareTest(IsolatedAsyncioTestCase):
             self.assertEqual(get_client_ip(), "203.0.113.4")
             return SimpleNamespace(status_code=200)
 
-        with patch("maya.core.middleware.access_log") as access_log:
+        with patch("maya.middleware.access_log.access_log") as access_log:
             response = await middleware.dispatch(request, call_next)
 
         self.assertEqual(response.status_code, 200)
@@ -320,7 +403,7 @@ class MiddlewareTest(IsolatedAsyncioTestCase):
         request = FakeRequest()
         request.client = SimpleNamespace(host="203.0.113.4", port=0)
 
-        with patch("maya.core.middleware.log") as log:
+        with patch("maya.middleware.security.log") as log:
             response = await middleware.dispatch(request, call_next)
 
         self.assertEqual(response.status_code, 403)
