@@ -7,6 +7,7 @@ from starlette.exceptions import HTTPException
 from starlette.responses import PlainTextResponse
 from maya.core.templates import templates
 from maya.core.context import get_context
+from maya.core.open_graph import record_preview
 from maya.core.logging import get_log
 from maya.core import api
 from maya.core import cookie
@@ -196,9 +197,11 @@ async def records_get(request: Request):
     validate_proxy_id(record_id)
 
     record_pagination, record = await asyncio.gather(_get_record_pagination(request), api.proxies_record_get_by_id(request, record_id))
+    preview = record_preview(record_id, record)
     record, meta_data, record_and_types = await get_record_data(request, record)
 
     context_variables = {
+        "open_graph": preview,
         "title": meta_data["title"],
         "meta_title": meta_data["meta_title"],
         "meta_description": meta_data["meta_description"],

@@ -73,9 +73,7 @@ async def get_record_meta_data(
 
     meta_data["icon"] = _get_icon(record)
     meta_data["copyright_id"] = record["copyright_status"].get("id")
-    meta_data["legal_id"] = record["other_legal_restrictions"].get("id")
-    meta_data["contractual_id"] = record["contractual_status"].get("id")
-    meta_data["availability_id"] = record["availability"].get("id")
+    meta_data.update(_record_access(record))
     meta_data["usability_id"] = record["usability"].get("id")
     meta_data["collection_id"] = record.get("collection", {}).get("id")
     meta_data["content_types_label"] = _get_content_type_label(record)
@@ -159,6 +157,23 @@ def _strip_pre_zeroes(value: str) -> str:
     return value.lstrip("0")
 
 
+def _record_access(record: dict) -> dict:
+    return {
+        "legal_id": (record.get("other_legal_restrictions") or {}).get("id"),
+        "contractual_id": (record.get("contractual_status") or {}).get("id"),
+        "availability_id": (record.get("availability") or {}).get("id"),
+    }
+
+
+def public_record_preview(record: dict) -> dict:
+    """Extract public fields without applying staff or reading-room privileges."""
+    image = None
+    if _allow_all(_record_access(record)):
+        image = (record.get("representations") or {}).get("record_image") or record.get("thumbnail")
+    title = _get_record_title(record)
+    return {"title": title, "description": record.get("summary") or title, "image": image}
+
+
 def _allow_all(meta_data: dict) -> bool:
     return (
         meta_data["legal_id"] == LEGAL.NO_OTHER_RESTRICTIONS
@@ -238,14 +253,14 @@ def _get_record_title(record: dict) -> str:
         record_title = record.get("heading", "")
 
     if not record_title:
-        record_title = record_utils.meaningful_substring(record.get("summary", ""), 140)
+        record_title = record_utils.meaningful_substring(record.get("summary") or "", 140)
 
     return record_title
 
 
 def _get_meta_description(record: dict) -> str:
 
-    meta_description = record_utils.meaningful_substring(record.get("summary", ""), 200)
+    meta_description = record_utils.meaningful_substring(record.get("summary") or "", 200)
     if not meta_description:
         meta_description = _get_record_title(record)
     return meta_description

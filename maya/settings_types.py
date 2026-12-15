@@ -43,6 +43,7 @@ class Sqlite3Settings(TypedDict, total=False):
     default: str
     orders: str
     errors: str
+    cache: str
 
 
 class ConcurrencyLimitSettings(TypedDict):
@@ -107,4 +108,7 @@ class Settings(TypedDict, total=True):
     sqlite3: NotRequired[Sqlite3Settings]
     cron_orders: NotRequired[bool]
     boto3_presigned_urls: NotRequired[bool]
-    proxy_cache_expire: NotRequired[int]
+    proxy_cache_expire: NotRequired[int | None]
+    open_graph_image: NotRequired[str]
+    open_graph_description: NotRequired[str]
+    canonical_url: NotRequired[str]

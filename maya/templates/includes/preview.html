@@ -1,0 +1,7 @@
+{% if challenge %}
+<title>{{ open_graph.title }}</title>
+<meta name="description" content="{{ open_graph.description }}">
+{% endif %}
+{% for key, value in open_graph.items() if value %}
+<meta property="og:{{ key }}" content="{{ value }}">
+{% endfor %}

@@ -26,6 +26,12 @@ class TestHTML(unittest.TestCase):
 
         soup = BeautifulSoup(response.content, "html.parser")
 
+        tags = {tag["property"]: tag["content"] for tag in soup.select('head meta[property^="og:"]')}
+        self.assertTrue(tags["og:title"])
+        self.assertTrue(tags["og:url"].endswith("/records/000186239"))
+        self.assertTrue(tags["og:image"].startswith(("http://", "https://")))
+        self.assertNotIn("?", tags["og:image"])
+
         overlays = soup.find("div", {"class": "overlays"})
         self.assertIsNotNone(overlays)
 

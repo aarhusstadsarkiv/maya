@@ -13,6 +13,35 @@ search_keep_results: false
 
 ## settings.yml
 
+### Open Graph and record caching
+
+Public record, resource and information pages include Open Graph metadata.
+Configure a public fallback image and a short site description for link previews.
+Aarhus uses these settings and a separate 30-day anonymous record cache:
+
+```yaml
+open_graph_image: /static/assets/front-page/topimagelogo_1920.jpg
+open_graph_description: "Gå på opdagelse i AarhusArkivet."
+proxy_cache_expire: 2592000
+sqlite3:
+  default: local/data/database.db
+  orders: local/data/orders.db
+  cache: local/data/cache.db
+```
+
+The first anonymous record lookup after verification creates the cache and
+stores the API response. Signed-in visitors bypass the cache. Without
+`sqlite3.cache`, existing installations use the default database's cache
+table. Local settings replace the entire `sqlite3` mapping when overridden.
+
+Before verification, the record challenge reads only the local cache.
+Visitors and link preview tools can read the cached title, short description
+and public image URL. Missing, disabled or expired entries use site defaults.
+The default image also covers restricted images and temporary URLs.
+Changes and removals at the API can take up to the configured lifetime to
+appear. Expired entries in the separate cache are cleaned up during writes.
+Set `proxy_cache_expire` to `null` to disable record caching.
+
 ### Search browser challenge
 
 `search_challenge_enabled` defaults to `true`. Before `/search` runs any API

@@ -116,9 +116,12 @@ settings: Settings = {
     "allow_theme_toggle": True,
     "sqlite3": {
         "default": "local/data/database.db",
+        "cache": "local/data/cache.db",
         "orders": "local/data/orders.db",
     },
     "cron_orders": True,
-    "proxy_cache_expire": None,  # 60 * 60 * 24 * 30, one month in seconds
+    "proxy_cache_expire": 60 * 60 * 24 * 30,
+    "open_graph_image": "/static/assets/front-page/topimagelogo_1920.jpg",
+    "open_graph_description": "Gå på opdagelse i Aarhus’ historie med billeder, dokumenter og fortællinger fra AarhusArkivet.",
     "boto3_presigned_urls": True,
 }

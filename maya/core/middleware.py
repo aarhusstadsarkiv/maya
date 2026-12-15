@@ -45,6 +45,7 @@ from maya.core.dynamic_settings import settings
 from maya.core.logging import get_log, get_access_log
 from maya.core.logging_context import get_request_client_ip, reset_client_ip, set_client_ip
 from maya.core import api, api_client
+from maya.core.open_graph import challenge_head
 from maya.core.hooks import get_hooks
 from maya.core.api_error import OpenAwsException
 from maya.settings_types import ConcurrencyLimitSettings
@@ -360,6 +361,7 @@ if settings["search_challenge_enabled"]:
             secret=settings["session_secret"],
             allowed_ips=settings["search_challenge_allowed_ips"],
             trusted_crawlers=settings["record_challenge_trusted_crawlers"],
+            record_head=challenge_head,
         )
     )
 

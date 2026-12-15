@@ -95,7 +95,14 @@ def record_challenge_outcome(request, outcome, reason=None):
 
 
 class SearchChallengeMiddleware(BaseHTTPMiddleware):
-    def __init__(self, app, secret: str, allowed_ips: list[str] | None = None, trusted_crawlers: list[str] | None = None):
+    def __init__(
+        self,
+        app,
+        secret: str,
+        allowed_ips: list[str] | None = None,
+        trusted_crawlers: list[str] | None = None,
+        record_head=None,
+    ):
         super().__init__(app)
         if not secret or secret.strip() == "None":
             raise ValueError("Search challenge requires a persistent session_secret")
@@ -105,6 +112,7 @@ class SearchChallengeMiddleware(BaseHTTPMiddleware):
         self.ip_key = hmac.digest(secret.encode(), b"maya-search-ip-v1", "sha256")
         if allowed_ips is not None and (not isinstance(allowed_ips, list) or not all(isinstance(ip, str) for ip in allowed_ips)):
             raise ValueError("search_challenge_allowed_ips must be a list of IP address strings")
+        self.record_head = record_head
         self.trusted_crawlers = crawler_names([] if trusted_crawlers is None else trusted_crawlers)
         self.allowed_ips = frozenset(self.normalize_ip(ip) for ip in (allowed_ips or []))
 
@@ -206,16 +214,19 @@ class SearchChallengeMiddleware(BaseHTTPMiddleware):
         script_nonce = secrets.token_hex(16)
         language = challenge_language(request)
         messages = {key: html.escape(value, quote=True) for key, value in MESSAGES[language].items()}
+        head = f'<title>{messages["title"]}</title>'
         wait_ms = MIN_WAIT * 1000 + 250
         button = f'<button id="continue-search" type="submit" disabled>{messages["button"]}</button>'
         if record:
+            if self.record_head:
+                head = await self.record_head(record[1])
             wait_ms = 0
             button = ""
             messages.update(wait=messages["record_wait"], noscript=messages["record_noscript"], ready="", continuing="")
         response = HTMLResponse(
-            f'<!doctype html><html lang="{language}"><meta charset="utf-8">'
+            f'<!doctype html><html lang="{language}"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
-            f'<title>{messages["title"]}</title><style nonce="{script_nonce}">{STYLE}</style>'
+            f'{head}<style nonce="{script_nonce}">{STYLE}</style></head>'
             f'<body><main><h1>{messages["title"]}</h1>'
             '<div id="loader" class="loadingspinner" aria-hidden="true" hidden></div>'
             f'<p id="status" role="status" data-ready="{messages["ready"]}" '

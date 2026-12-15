@@ -13,6 +13,7 @@ from starlette.responses import PlainTextResponse
 from starlette.exceptions import HTTPException
 from maya.core.templates import templates
 from maya.core.context import get_context
+from maya.core.open_graph import page_preview
 from maya.core.logging import get_log
 from maya.core import api
 from maya.resources import resource_alter
@@ -46,11 +47,15 @@ async def _get_resource(request: Request):
 async def _get_resource_context(request):
     resource = await _get_resource(request)
     title = resource["display_label"]
+    portraits = resource.get("portrait") or resource.get("highlights") or []
+    image = portraits[0] if portraits else resource.get("thumbnail")
+    description = resource.get("summary") or resource.get("description")
+    preview = page_preview(request.url.path, title, description if isinstance(description, str) else title, image)
     resource = resource_alter.resource_alter(resource)
     resource["meta"]["title"] = title
     resource_type = request.path_params["resource_type"]
 
-    context_variables = {"title": title, "resource": resource, "meta": resource["meta"]}
+    context_variables = {"title": title, "resource": resource, "meta": resource["meta"], "open_graph": preview}
     context = await get_context(request, context_variables, resource_type)
     return context
 
