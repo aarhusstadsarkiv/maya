@@ -5,6 +5,7 @@ import time
 from contextlib import closing, contextmanager
 from pathlib import Path
 
+from maya.database.connection import SQLITE_CONNECTION_TIMEOUT_SECONDS
 from maya.cache import CacheConfig, RECORD_PREFIX, RESOURCE_PREFIX, record_key
 
 
@@ -17,7 +18,7 @@ def _existing_cache(path: Path, *, write: bool):
     # An inspection of a new installation must never create a database.
     mode = "rw" if write else "ro"
     uri = f"{path.resolve().as_uri()}?mode={mode}"
-    with closing(sqlite3.connect(uri, uri=True, timeout=30)) as connection, connection:
+    with closing(sqlite3.connect(uri, uri=True, timeout=SQLITE_CONNECTION_TIMEOUT_SECONDS)) as connection, connection:
         connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
         table = connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cache'").fetchone()
         yield connection if table else None

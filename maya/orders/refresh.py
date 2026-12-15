@@ -3,8 +3,7 @@
 from starlette.requests import Request
 
 from maya.core import api, api_client
-from maya.database.crud import CRUD
-from maya.database.utils import DatabaseConnection
+from maya.database.crud import crud_transaction
 from maya.records.presentation import get_record_data
 from maya.orders import runtime, utils_orders
 
@@ -33,9 +32,8 @@ async def cron_refresh_records() -> dict[str, int]:
     previous snapshot intact and does not prevent other materials being updated.
     """
     runtime.cron_log.info("Starting cron_refresh_records")
-    database = DatabaseConnection(runtime.orders_url)
-    async with database.transaction_scope_async() as connection:
-        records = await CRUD(connection).select("records", columns=["record_id"])
+    async with crud_transaction(runtime.orders_url) as crud:
+        records = await crud.select("records", columns=["record_id"])
 
     result = {"updated": 0, "failed": 0}
     async with api_client.get_async_client() as client:
@@ -47,8 +45,8 @@ async def cron_refresh_records() -> dict[str, int]:
                 # Never overwrite a location changed by staff during the fetch.
                 del values["location"]
                 del values["record_id"]
-                async with database.write_transaction_scope_async() as connection:
-                    await CRUD(connection).update("records", values, {"record_id": record_id})
+                async with crud_transaction(runtime.orders_url, write=True) as crud:
+                    await crud.update("records", values, {"record_id": record_id})
                 result["updated"] += 1
             except Exception:
                 result["failed"] += 1

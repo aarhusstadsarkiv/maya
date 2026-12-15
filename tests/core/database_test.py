@@ -1,6 +1,7 @@
 import asyncio
 import os
 import time
+import tempfile
 import unittest
 
 os.environ.setdefault("BASE_DIR", "sites/aarhus")
@@ -17,10 +18,14 @@ log = get_log()
 
 
 class TestDB(unittest.TestCase):
+    def setUp(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.db_path = os.path.join(directory, "test.db")
 
     def test_migrations(self):
         db_path = ":memory:"
         migration = Migration(db_path=db_path, migrations=migrations_tests)
+        self.addCleanup(migration.close)
         migration.run_migrations()
 
     def test_crud(self):
@@ -28,13 +33,10 @@ class TestDB(unittest.TestCase):
 
     async def _test_crud_async(self):
 
-        db_path = "/tmp/test.db"
-
-        # remove db_path
-        if os.path.exists(db_path):
-            os.remove(db_path)
+        db_path = self.db_path
 
         migration = Migration(db_path=db_path, migrations=migrations_tests)
+        self.addCleanup(migration.close)
         migration.run_migrations()
 
         database_transaction = utils.DatabaseConnection(db_path)
@@ -95,16 +97,13 @@ class TestDB(unittest.TestCase):
         Test if the transaction is auto rolled back if an exception is raised.
         """
 
-        db_path = "/tmp/test.db"
-
-        # remove db_path
-        if os.path.exists(db_path):
-            os.remove(db_path)
+        db_path = self.db_path
 
         migration = Migration(db_path=db_path, migrations=migrations_tests)
+        self.addCleanup(migration.close)
         migration.run_migrations()
 
-        try:
+        with self.assertRaisesRegex(RuntimeError, "Test exception"):
             database_transaction = utils.DatabaseConnection(db_path)
             async with database_transaction.write_transaction_scope_async() as connection:
                 crud_instance = crud.CRUD(connection)
@@ -115,9 +114,7 @@ class TestDB(unittest.TestCase):
                     {"user_id": "3", "user_email": "user3@example.com", "user_display_name": "User Three"},
                 ]
                 await crud_instance.insert_many("users", users_data)
-                raise Exception("Test exception")
-        except Exception:
-            pass
+                raise RuntimeError("Test exception")
 
         # Check num users
         async with database_transaction.transaction_scope_async() as connection:
@@ -129,10 +126,7 @@ class TestDB(unittest.TestCase):
         asyncio.run(self._test_cache_get_expired_value_is_read_only_async())
 
     async def _test_cache_get_expired_value_is_read_only_async(self):
-        db_path = "/tmp/test_cache.db"
-
-        if os.path.exists(db_path):
-            os.remove(db_path)
+        db_path = self.db_path
 
         database_transaction = utils.DatabaseConnection(db_path)
         async with database_transaction.write_transaction_scope_async() as connection:

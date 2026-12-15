@@ -1,37 +1,4 @@
-"""
-Simple sqlite3 cache implementation
-Example usage:
-
-```
-async def test_get(request: Request):
-
-    insert_value = None
-    # Get a result that is max 10 seconds old
-    cache_expire = 10
-    has_result = False
-
-    async with crud_default.transaction_scope() as connection:
-        cache = DatabaseCache(connection)
-        result = await cache.get("test", cache_expire)
-
-        if not result:
-            # Set a new cache value
-            insert_value = "".join(random.choices("abcdefghijklmnopqrstuvwxyz", k=10))
-            await cache.set("test", {"random": insert_value})
-        else:
-            has_result = True
-
-    return JSONResponse(
-        {
-            "message": "Test note inserted",
-            "result": result,
-            "has_result": has_result,
-            "expire": cache_expire,
-            "inserted_value": insert_value,
-        }
-    )
-```
-"""
+"""JSON cache entries stored in a caller-owned SQLite transaction."""
 
 import aiosqlite
 import json
@@ -72,11 +39,11 @@ class DatabaseCache:
         Expired values are left in place for set() or delete_expired() to
         replace or remove, keeping cache reads read-only under concurrency.
         """
-        cursor = await self.connection.execute(
+        async with self.connection.execute(
             "SELECT value, unix_timestamp FROM cache WHERE key = ?",
             (key,),
-        )
-        result = await cursor.fetchone()
+        ) as cursor:
+            result = await cursor.fetchone()
 
         if result:
             if expire_in == 0:
@@ -102,8 +69,8 @@ class DatabaseCache:
             return 0
 
         cutoff = int(time.time()) - expire_in
-        cursor = await self.connection.execute(
+        async with self.connection.execute(
             "DELETE FROM cache WHERE unix_timestamp <= ?",
             (cutoff,),
-        )
-        return cursor.rowcount
+        ) as cursor:
+            return cursor.rowcount

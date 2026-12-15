@@ -1,6 +1,6 @@
 from maya.core.logging import get_log
 from maya.database.crud_default import database_url
-from maya.database.utils import DatabaseConnection
+from maya.database.connection import DatabaseConnection
 from maya.database.cache import DatabaseCache
 import os
 import boto3

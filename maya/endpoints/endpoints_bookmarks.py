@@ -15,8 +15,7 @@ from maya.core import api
 from maya.records.meta_data_record import get_record_meta_data_resolve
 from maya.records import normalize_dates
 from maya.database.crud_default import database_url
-from maya.database.crud import CRUD
-from maya.database.utils import DatabaseConnection
+from maya.database.crud import crud_transaction
 
 log = get_log()
 
@@ -24,9 +23,7 @@ log = get_log()
 async def _auth_bookmarks_db(request: Request, me: dict):
 
     filters = {"user_id": me["id"]}
-    database_connection = DatabaseConnection(database_url)
-    async with database_connection.transaction_scope_async() as connection:
-        crud_default = CRUD(connection)
+    async with crud_transaction(database_url) as crud_default:
         bookmarks_db = await crud_default.select(
             table="bookmarks",
             columns=["record_id"],
@@ -89,9 +86,7 @@ async def auth_bookmarks_json(request: Request):
         me = await api.me_get(request)
         filters = {"user_id": me["id"], "record_id": record_id}
 
-        database_connection = DatabaseConnection(database_url)
-        async with database_connection.transaction_scope_async() as connection:
-            crud_default = CRUD(connection)
+        async with crud_transaction(database_url) as crud_default:
             bookmarks_list = await crud_default.select_one(table="bookmarks", filters=filters)
 
         return JSONResponse(bookmarks_list, status_code=200)
@@ -126,9 +121,7 @@ async def auth_bookmarks_post(request: Request):
         filters = {"user_id": user_id, "record_id": json_data["record_id"]}
         insert_values = filters.copy()
 
-        database_connection = DatabaseConnection(database_url)
-        async with database_connection.write_transaction_scope_async() as connection:
-            crud_default = CRUD(connection)
+        async with crud_transaction(database_url, write=True) as crud_default:
             exists = await crud_default.exists(table="bookmarks", filters=filters)
             if json_data["action"] == "delete" and exists:
                 await crud_default.delete(table="bookmarks", filters=filters)

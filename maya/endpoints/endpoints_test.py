@@ -10,7 +10,7 @@ from maya.core.context import get_context
 from maya.core.templates import templates
 from maya.database.cache import DatabaseCache
 from maya.database.crud_default import database_url
-from maya.database.utils import DatabaseConnection
+from maya.database.connection import DatabaseConnection
 from maya.core.dynamic_settings import settings
 import random
 import asyncio

@@ -1,8 +1,7 @@
 from collections import defaultdict
 
 from maya.orders import utils_orders
-from maya.database.crud import CRUD
-from maya.database.utils import DatabaseConnection
+from maya.database.crud import CRUD, crud_transaction
 from maya.orders.constants import LOG_MESSAGES, MAIL_MESSAGE_ORDER_READY_TITLE
 from maya.orders.constants import MAIL_MESSAGE_ORDER_RENEW_TITLE, SYSTEM_USER_ID
 from maya.orders import logging as orders_logging
@@ -76,9 +75,7 @@ async def update_location(user_id: str, order_id: int, new_location: int, send_r
     Update a single order location and optionally send the ready mail immediately.
     Returns the updated order when it became ready but mail sending is deferred.
     """
-    database_connection = DatabaseConnection(runtime.orders_url)
-    async with database_connection.write_transaction_scope_async() as connection:
-        crud = CRUD(connection)
+    async with crud_transaction(runtime.orders_url, write=True) as crud:
         return await update_location_with_crud(
             crud=crud,
             user_id=user_id,
@@ -156,9 +153,7 @@ async def is_owner(user_id: str, order_id: int) -> bool:
     """
     Check whether a user owns a given order.
     """
-    database_connection = DatabaseConnection(runtime.orders_url)
-    async with database_connection.transaction_scope_async() as connection:
-        crud = CRUD(connection)
+    async with crud_transaction(runtime.orders_url) as crud:
         return await crud.exists(
             table="orders",
             filters={"order_id": order_id, "user_id": user_id},
@@ -169,9 +164,7 @@ async def has_active_order(user_id: str, record_id: str):
     """
     Check whether a user already has an active-ish order on a record.
     """
-    database_connection = DatabaseConnection(runtime.orders_url)
-    async with database_connection.transaction_scope_async() as connection:
-        crud = CRUD(connection)
+    async with crud_transaction(runtime.orders_url) as crud:
         return await repository.has_active_order_on_record(crud, user_id, record_id)
 
 
@@ -179,9 +172,7 @@ async def replace_employee(me: dict):
     """
     Insert or update employee details.
     """
-    database_connection = DatabaseConnection(runtime.orders_url)
-    async with database_connection.write_transaction_scope_async() as connection:
-        crud = CRUD(connection)
+    async with crud_transaction(runtime.orders_url, write=True) as crud:
         user_data = utils_orders.get_insert_user_data(me)
         await crud.replace("users", user_data, {"user_id": me["id"]})
 
@@ -251,9 +242,7 @@ async def promote_application_order(user_id: str, order_id: int):
     """
     Promote an application order in its own transaction.
     """
-    database_connection = DatabaseConnection(runtime.orders_url)
-    async with database_connection.write_transaction_scope_async() as connection:
-        crud = CRUD(connection)
+    async with crud_transaction(runtime.orders_url, write=True) as crud:
         return await promote_application_order_with_crud(
             crud=crud,
             user_id=user_id,
@@ -320,9 +309,7 @@ async def insert_order(meta_data: dict, record_and_types: dict, me: dict) -> dic
     """
     Insert an order in its own transaction.
     """
-    database_connection = DatabaseConnection(runtime.orders_url)
-    async with database_connection.write_transaction_scope_async() as connection:
-        crud = CRUD(connection)
+    async with crud_transaction(runtime.orders_url, write=True) as crud:
         return await insert_order_with_crud(
             crud=crud,
             meta_data=meta_data,
@@ -351,9 +338,7 @@ async def update_order(
     """
     Update one supported aspect of an order.
     """
-    database_connection = DatabaseConnection(runtime.orders_url)
-    async with database_connection.write_transaction_scope_async() as connection:
-        crud = CRUD(connection)
+    async with crud_transaction(runtime.orders_url, write=True) as crud:
 
         comment = update_values.get("comment")
         order_status = update_values.get("order_status")
@@ -389,9 +374,7 @@ async def update_order(
 
 async def complete_and_return_order(user_id: str, order_id: int):
     """Complete an order and pack its material for return in one transaction."""
-    database_connection = DatabaseConnection(runtime.orders_url)
-    async with database_connection.write_transaction_scope_async() as connection:
-        crud = CRUD(connection)
+    async with crud_transaction(runtime.orders_url, write=True) as crud:
         order = await repository.get_order_one(crud, order_id=order_id)
         reason = await repository.get_complete_and_return_block_reason(crud, order)
         if reason:
@@ -434,9 +417,7 @@ async def get_order(order_id: int):
     """
     Get a single order for display, including computed fields.
     """
-    database_connection = DatabaseConnection(runtime.orders_url)
-    async with database_connection.transaction_scope_async() as connection:
-        crud = CRUD(connection)
+    async with crud_transaction(runtime.orders_url) as crud:
         order = await repository.get_order_one(crud, order_id=order_id)
         order = utils_orders.format_order_display(order)
         allow_location_change = await repository.allow_location_change(crud, order["record_id"])
@@ -448,9 +429,7 @@ async def get_order_by_record_id(user_id: str, record_id: str):
     """
     Get a single raw joined order by user and record_id.
     """
-    database_connection = DatabaseConnection(runtime.orders_url)
-    async with database_connection.transaction_scope_async() as connection:
-        crud = CRUD(connection)
+    async with crud_transaction(runtime.orders_url) as crud:
         return await repository.get_order_one(crud, user_id=user_id, record_id=record_id)
 
 
@@ -458,9 +437,7 @@ async def get_orders_user_count(user_id: str) -> int:
     """
     Count active-ish user orders for the order limit check.
     """
-    database_connection = DatabaseConnection(runtime.orders_url)
-    async with database_connection.transaction_scope_async() as connection:
-        crud = CRUD(connection)
+    async with crud_transaction(runtime.orders_url) as crud:
         return await repository.get_orders_user_count(crud, user_id)
 
 
@@ -468,9 +445,7 @@ async def get_logs(order_id: int = 0, limit: int = 100, offset: int = 0) -> list
     """
     Get logs for an order, formatted for display.
     """
-    database_connection = DatabaseConnection(runtime.orders_url)
-    async with database_connection.transaction_scope_async() as connection:
-        crud = CRUD(connection)
+    async with crud_transaction(runtime.orders_url) as crud:
         logs = await repository.get_logs(crud, order_id=order_id, limit=limit, offset=offset)
         for single_log in logs:
             utils_orders.format_log_display(single_log)
@@ -591,9 +566,7 @@ async def get_orders_user(user_id: str, status: str = "active") -> list:
     """
     Get all orders for a user. Exclude orders with specific statuses.
     """
-    database_connection = DatabaseConnection(runtime.orders_url)
-    async with database_connection.transaction_scope_async() as connection:
-        crud = CRUD(connection)
+    async with crud_transaction(runtime.orders_url) as crud:
 
         if status == "active":
             query = f"""
@@ -662,9 +635,7 @@ async def is_order_renew_possible_user(user_id: str, record_id: str) -> bool:
     """
     Check whether a user has an order that qualifies for renewal on a record.
     """
-    database_connection = DatabaseConnection(runtime.orders_url)
-    async with database_connection.transaction_scope_async() as connection:
-        crud = CRUD(connection)
+    async with crud_transaction(runtime.orders_url) as crud:
         order = await repository.get_order_one(crud, user_id=user_id, record_id=record_id)
         if not order:
             return False
@@ -699,9 +670,7 @@ async def renew_order(user_id: str, order_id: int):
     """
     Renew a single order.
     """
-    database_connection = DatabaseConnection(runtime.orders_url)
-    async with database_connection.write_transaction_scope_async() as connection:
-        crud = CRUD(connection)
+    async with crud_transaction(runtime.orders_url, write=True) as crud:
         await renew_order_with_crud(crud, user_id, order_id)
 
 
@@ -709,9 +678,7 @@ async def renew_orders_user(user_id: str) -> int:
     """
     Renew all qualifying active user orders.
     """
-    database_connection = DatabaseConnection(runtime.orders_url)
-    async with database_connection.write_transaction_scope_async() as connection:
-        crud = CRUD(connection)
+    async with crud_transaction(runtime.orders_url, write=True) as crud:
         query = f"""
         SELECT o.*
         FROM orders o
@@ -738,9 +705,7 @@ async def get_orders_admin(filters: OrderFilter) -> tuple[list, object]:
     """
     Get admin order lists with pagination metadata.
     """
-    database_connection = DatabaseConnection(runtime.orders_url)
-    async with database_connection.transaction_scope_async() as connection:
-        crud = CRUD(connection)
+    async with crud_transaction(runtime.orders_url) as crud:
 
         offset = filters.filter_offset
         if filters.filter_status == "active":
@@ -795,9 +760,7 @@ async def cron_orders_expire() -> int:
     """
     runtime.cron_log.info("Starting cron_orders_expire")
     try:
-        database_connection = DatabaseConnection(runtime.orders_url)
-        async with database_connection.transaction_scope_async() as connection:
-            crud = CRUD(connection)
+        async with crud_transaction(runtime.orders_url) as crud:
             query = f"""
             SELECT * FROM orders
             WHERE expire_at IS NOT NULL
@@ -814,9 +777,7 @@ async def cron_orders_expire() -> int:
     num_orders_expired = 0
     for order in orders_expire:
         try:
-            database_connection = DatabaseConnection(runtime.orders_url)
-            async with database_connection.write_transaction_scope_async() as connection:
-                crud = CRUD(connection)
+            async with crud_transaction(runtime.orders_url, write=True) as crud:
                 runtime.log.info(f"Order {order['order_id']} has passed expire_at. Setting status to COMPLETED")
                 await update_order_status_with_crud(
                     crud,
@@ -838,9 +799,7 @@ async def cron_renewal_emails() -> int:
     runtime.cron_log.info("Starting cron_renewal_emails")
 
     renewal_orders = []
-    database_connection = DatabaseConnection(runtime.orders_url)
-    async with database_connection.transaction_scope_async() as connection:
-        crud = CRUD(connection)
+    async with crud_transaction(runtime.orders_url) as crud:
         date_indicating_renewal = utils_orders.get_date_indicating_renewal_mail()
         query = f"""
             SELECT o.*, r.*, u.*
@@ -857,9 +816,7 @@ ORDER BY o.user_id, o.order_id
         runtime.cron_log.info(f"Found {len(renewal_orders)} orders with expire_at = {date_indicating_renewal}")
 
     num_renewal_emails = 0
-    database_connection = DatabaseConnection(runtime.orders_url)
-    async with database_connection.write_transaction_scope_async() as connection:
-        crud = CRUD(connection)
+    async with crud_transaction(runtime.orders_url, write=True) as crud:
         renewal_orders_by_user = defaultdict(list)
 
         for order in renewal_orders:

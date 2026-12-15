@@ -8,7 +8,7 @@ from maya.cache import CacheConfig, RECORD_PREFIX, RESOURCE_PREFIX, record_key
 from maya.core.dynamic_settings import settings
 from maya.core.logging import get_log
 from maya.database.cache import DatabaseCache
-from maya.database.utils import DatabaseConnection
+from maya.database.connection import DatabaseConnection
 
 
 config = CacheConfig.from_settings(settings)
