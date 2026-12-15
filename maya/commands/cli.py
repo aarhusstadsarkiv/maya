@@ -188,6 +188,26 @@ def refresh_order_records(base_dir: str):
         logger.exception("Material refresh task failed")
 
 
+@cli.command(name="update-crawler-ips", help="Refresh configured record crawler IP ranges.")
+@click.argument("base_dir")
+def update_crawler_ips(base_dir: str):
+    os.environ["BASE_DIR"] = _get_base_dir(base_dir)
+    from maya.core.dynamic_settings import settings
+    from maya.core.trusted_crawlers import crawler_names, update_ranges
+    import httpx2
+
+    failed = []
+    for name in crawler_names(settings["record_challenge_trusted_crawlers"]):
+        try:
+            count = update_ranges(name)
+            logger.info("Updated %s: %d networks", name, count)
+        except (httpx2.HTTPError, OSError, ValueError) as exc:
+            logger.error("Could not update %s: %s", name, exc)
+            failed.append(name)
+    if failed:
+        raise click.ClickException("Failed to refresh crawler ranges for " + ", ".join(failed))
+
+
 @cli.command(name="sitemap", help="Generate sitemap files in BASE_DIR/static/sitemap.")
 @click.argument("base_dir")
 @click.option("--query", default=None, help="Raw search query string, e.g. 'content_types=100'.")

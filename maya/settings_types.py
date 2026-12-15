@@ -87,6 +87,7 @@ class Settings(TypedDict, total=True):
     search_keep_results: bool
     search_challenge_enabled: bool
     search_challenge_allowed_ips: list[str]
+    record_challenge_trusted_crawlers: list[str]
     concurrency_limits: list[ConcurrencyLimitSettings]
 
     facets_enabled: list[str]

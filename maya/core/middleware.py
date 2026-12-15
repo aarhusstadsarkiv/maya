@@ -355,7 +355,12 @@ middleware.append(Middleware(RequestBeginMiddleware))
 
 if settings["search_challenge_enabled"]:
     middleware.append(
-        Middleware(SearchChallengeMiddleware, secret=settings["session_secret"], allowed_ips=settings["search_challenge_allowed_ips"])
+        Middleware(
+            SearchChallengeMiddleware,
+            secret=settings["session_secret"],
+            allowed_ips=settings["search_challenge_allowed_ips"],
+            trusted_crawlers=settings["record_challenge_trusted_crawlers"],
+        )
     )
 
 if settings["log_api_calls"]:

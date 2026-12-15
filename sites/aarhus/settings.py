@@ -7,6 +7,7 @@ settings: Settings = {
     "client_email_orders_reply_to": "stadsarkiv@aarhus.dk",
     "language": "da",
     "log_handlers": ["rotating_file"],
+    "record_challenge_trusted_crawlers": ["googlebot", "bingbot"],
     "cookie": {
         "name": "session",
         "lifetime": 3600 * 24,

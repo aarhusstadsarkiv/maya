@@ -27,7 +27,7 @@ The challenge uses Danish when the browser's preferred language (from
 variant such as `da-DK`. All other preferences, or a missing header, use English.
 This includes the button, progress messages, and verification-error page, with
 no additional translation or API requests.
-Both the search challenge and search verification cookie are bound to the visitor's IP using
+Both challenges and their verification cookies are bound to the visitor's IP using
 a keyed hash, without storing the raw IP in either token. Changing IP requires
 a new challenge. Cookies can still be shared by clients using the same public IP.
 
@@ -37,15 +37,12 @@ JavaScript and cookies. `/search/json` returns HTTP 403 with
 `search_verification_required` until the browser has completed `/search`.
 The same middleware automatically verifies visits to `/records/{id}` before
 loading the record. The browser submits the proof immediately, without a
-button or minimum wait. The client can change IP addresses between the
-initial request, proof submission and redirect. The proof still requires
-the matching nonce cookie. The signed record cookie lasts 30 minutes and
-can be reused across IP addresses. A valid search cookie also grants record
-access on its original IP. A record cookie grants access
+button or minimum wait. The signed record cookie lasts 30 minutes.
+A valid search cookie also grants record access on its original IP. A record cookie grants access
 only to records, including their JSON and HTML subpaths. These subpaths
 return HTTP 403 with `record_verification_required` until verified.
 The same enable flag and office IP exemptions apply to both flows.
-Crawlers and link previews need JavaScript and cookies to read records.
+Other visitors need JavaScript and cookies unless exempted below.
 Challenge and verified search and record responses must not be cached by a shared proxy.
 
 IP binding uses the ASGI client address, also shown in Maya's access logs; it
@@ -81,6 +78,39 @@ limits, authentication, and authorization still apply. Exempt requests log
 Keep actual office addresses in untracked local settings. For a deployed site
 using a separate `BASE_DIR` such as `local`, add the setting there and
 restart Maya; upgrading the package alone does not copy site settings.
+
+#### Trusted record crawlers
+
+`record_challenge_trusted_crawlers` defaults to `[]`. Aarhus enables both providers.
+
+```python
+"record_challenge_trusted_crawlers": ["googlebot", "bingbot"],
+```
+
+Only GET and HEAD requests to the public record page can qualify. Maya checks
+the ASGI client IP against the provider's published ranges and requires a
+matching User-Agent. Googlebot and Google-InspectionTool use Google's common
+crawler list. Bingbot uses Bing's list. The access log records
+`challenge=allowed reason=verified_googlebot` or `reason=verified_bingbot`.
+Search and record JSON/HTML subpaths still require normal verification.
+
+Run the following command after deployment and daily from the application
+directory, using the same site directory as the service.
+
+```sh
+.venv/bin/maya update-crawler-ips local
+```
+
+Example crontab entry for Aarhus:
+
+```cron
+15 3 * * * cd /var/www/aarhus-client && .venv/bin/maya update-crawler-ips local
+```
+
+Each successful download atomically replaces its file under
+`local/data/crawlers/`. Workers pick up replacements automatically. A failed
+download leaves the previous file available and the command exits nonzero.
+Missing or unreadable lists fall back to the browser challenge.
 
 #### Challenge access logging
 

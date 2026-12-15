@@ -67,6 +67,7 @@ settings: Settings = {
     "search_keep_results": True,
     "search_challenge_enabled": True,
     "search_challenge_allowed_ips": [],
+    "record_challenge_trusted_crawlers": [],
     "concurrency_limits": [
         {
             "max": 4,

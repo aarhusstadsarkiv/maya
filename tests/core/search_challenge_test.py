@@ -1,4 +1,6 @@
 import hashlib
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import re
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import patch
@@ -10,6 +12,7 @@ from starlette.middleware import Middleware
 from starlette.responses import PlainTextResponse
 from starlette.routing import Route
 
+from maya.core.trusted_crawlers import update_ranges
 from maya.core.search_challenge import COOKIE, NONCE_COOKIE, RECORD_COOKIE, VERIFY_PATH, SearchChallengeMiddleware
 
 
@@ -17,6 +20,8 @@ class SearchChallengeTest(IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.calls = 0
         self.events = []
+        self.data_dir = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch("maya.core.trusted_crawlers.get_data_dir_path", self.data_dir.joinpath))
 
         async def search(request):
             self.calls += 1
@@ -28,6 +33,7 @@ class SearchChallengeTest(IsolatedAsyncioTestCase):
                 Middleware(
                     SearchChallengeMiddleware,
                     secret="test-secret",
+                    trusted_crawlers=["googlebot", "bingbot"],
                     allowed_ips=["198.51.100.6"] + [f"192.0.2.{n}" for n in range(34, 39)],
                 )
             ],
@@ -101,21 +107,65 @@ class SearchChallengeTest(IsolatedAsyncioTestCase):
             self.client.cookies.set(COOKIE, self.client.cookies.get(RECORD_COOKIE))
             self.assertEqual((await self.client.get("/search/json")).status_code, 403)
 
-    async def test_record_ip_can_change_before_verification_and_redirect(self):
+    async def test_record_ip_can_change_only_after_a_new_challenge(self):
         _, fields = await self.challenge("/records/1")
-        gate = SearchChallengeMiddleware(None, "test-secret")
-        self.assertNotIn("ip", gate.challenge.loads(fields["token"]))
         self.transport.client = ("198.51.100.10", 1234)
-        verified = await self.verify(fields)
-        self.assertEqual(verified.status_code, 303)
-        self.assert_outcome("passed")
-        cookie = self.client.cookies.get(RECORD_COOKIE)
-        self.assertNotIn("ip", gate.record_clearance.loads(cookie))
+        self.assertEqual((await self.verify(fields)).status_code, 400)
+        self.assert_outcome("failed", "ip_mismatch")
+        self.transport.client = ("203.0.113.10", 1234)
+        self.assertEqual((await self.verify(fields)).status_code, 303)
         self.transport.client = ("2001:db8::1", 5678)
         with patch("maya.core.search_challenge.time.time", return_value=1004):
-            self.assertEqual((await self.client.get(verified.headers["location"])).text, "search results")
-            self.assert_outcome("allowed")
-            self.assertEqual((await self.client.get("/search/json")).status_code, 403)
+            await self.client.get("/records/1")
+            self.assert_outcome("issued", "ip_mismatch")
+        self.assertEqual(self.calls, 0)
+
+    def publish_ranges(self, name, prefixes):
+        response = httpx2.Response(200, json={"prefixes": prefixes}, request=httpx2.Request("GET", "https://example.org"))
+        with patch("maya.core.trusted_crawlers.httpx2.get", return_value=response):
+            update_ranges(name)
+
+    async def test_verified_crawlers_only_skip_public_record_page_challenge(self):
+        self.publish_ranges("googlebot", [{"ipv4Prefix": "203.0.113.0/24"}])
+        self.publish_ranges("bingbot", [{"ipv6Prefix": "2001:db8::/32"}])
+        for ip, agent, provider in (
+            ("203.0.113.10", "Googlebot/2.1", "googlebot"),
+            ("::ffff:203.0.113.12", "Google-InspectionTool/1.0", "googlebot"),
+            ("2001:db8::1", "bingbot/2.0", "bingbot"),
+        ):
+            self.transport.client = (ip, 1234)
+            headers = {"User-Agent": f"Mozilla/5.0 (compatible; {agent})"}
+            for method in ("GET", "HEAD"):
+                response = await self.client.request(method, "/records/1", headers=headers)
+                self.assertEqual(response.status_code, 200)
+                self.assertNotIn("set-cookie", response.headers)
+                self.assert_outcome("allowed", f"verified_{provider}")
+            self.assertIn("<button", (await self.client.get("/search", headers=headers)).text)
+            for path in ("/search/json", "/records/1/json/data", "/records/1/html/data"):
+                self.assertEqual((await self.client.get(path, headers=headers)).status_code, 403)
+
+    async def test_crawler_requires_matching_provider_address_and_agent(self):
+        self.publish_ranges("googlebot", [{"ipv4Prefix": "203.0.113.0/24"}])
+        for ip, agent in (("203.0.113.10", "FakeGooglebot/1.0"), ("203.0.113.10", "bingbot/2.0"), ("192.0.2.1", "Googlebot/2.1")):
+            self.transport.client = (ip, 1234)
+            await self.client.get("/records/1", headers={"User-Agent": agent, "X-Forwarded-For": "203.0.113.10"})
+            self.assert_outcome("issued", "missing_cookie")
+
+    async def test_crawler_ranges_refresh_without_restart_and_keep_last_valid_download(self):
+        headers = {"User-Agent": "Googlebot/2.1"}
+        await self.client.get("/records/1", headers=headers)
+        self.assert_outcome("issued", "missing_cookie")
+        self.publish_ranges("googlebot", [{"ipv4Prefix": "203.0.113.0/24"}])
+        await self.client.get("/records/1", headers=headers)
+        self.assert_outcome("allowed", "verified_googlebot")
+        for invalid in ([], [{"ipv4Prefix": "0.0.0.0/0"}], [{"ipv4Prefix": "invalid"}]):
+            with self.assertRaises(ValueError):
+                self.publish_ranges("googlebot", invalid)
+        await self.client.get("/records/1", headers=headers)
+        self.assert_outcome("allowed", "verified_googlebot")
+        self.publish_ranges("googlebot", [{"ipv4Prefix": "192.0.2.0/24"}])
+        await self.client.get("/records/1", headers=headers)
+        self.assert_outcome("issued", "missing_cookie")
 
     async def test_record_cookie_requires_valid_signature_and_expires(self):
         _, fields = await self.challenge("/records/1")
