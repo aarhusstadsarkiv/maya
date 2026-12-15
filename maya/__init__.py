@@ -1,2 +1,2 @@
-__version__ = "1.4.65"
+__version__ = "1.4.66"
 __program__ = "maya"
