@@ -1,4 +1,5 @@
 import typing
+from pathlib import Path
 
 settings: dict[str, typing.Any] = {
     "client_name": "SallingArkivet",
@@ -6,6 +7,10 @@ settings: dict[str, typing.Any] = {
     "client_email": "stadsarkivet@aarhusarkivet.dk",
     "language": "da",
     "log_handlers": ["rotating_file"],
+    "cache": {
+        "database": str(Path(__file__).parent / "data" / "cache.db"),
+        "records": 60 * 60 * 24 * 30,
+    },
     # "cors_allow_origins": ['https://demo.openaws.dk'],
     "cookie": {
         "name": "session",
@@ -40,9 +45,7 @@ settings: dict[str, typing.Any] = {
     # default search parameters
     "search_default_sort": "created_at",
     "search_default_view": "list",
-    # cache
     "sqlite3": {
         "default": "local/data/database.db",
     },
-    "proxy_cache_expire": 60 * 60 * 24 * 30,  # one month in seconds
 }

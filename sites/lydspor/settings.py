@@ -1,4 +1,5 @@
 import typing
+from pathlib import Path
 
 settings: dict[str, typing.Any] = {
     "client_name": "development",
@@ -6,6 +7,10 @@ settings: dict[str, typing.Any] = {
     "client_email": "stadsarkivet@aarhusarkivet.dk",
     "language": "da",
     "log_handlers": ["rotating_file"],
+    "cache": {
+        "database": str(Path(__file__).parent / "data" / "cache.db"),
+        "records": 60 * 60 * 24 * 30,
+    },
     "api_base_url": "https://api.openaws.dk/v1",
     "canonical_url": "https://www.aarhusarkivet.dk",
     "main_menu_top": [

@@ -13,11 +13,11 @@ from maya.core.api_auth import get_auth_adapter
 from maya.core.api_request import get_auth_headers
 from maya.core.api_user import get_user_adapter
 from maya.core import api_client
-from maya.core import user
+from maya.core import user, proxy_cache
 from maya.core.dynamic_settings import settings
 from maya.core import query
 from maya.core.logging import get_log
-from maya.core.proxy_cache import proxy_cache_get, proxy_cache_set, proxy_record_cache_key
+from maya.cache import record_key, resource_key
 from maya.core.proxy_validation import validate_proxy_id, validate_resource_path
 from maya.core.search_query import get_api_search_query, prepare_search_request
 from urllib.parse import quote
@@ -323,35 +323,29 @@ async def has_permission(request: Request, permission: str) -> bool:
     return permission in user_permissions_list
 
 
-async def proxies_record_get_by_id(request: Request, record_id: str) -> typing.Any:
-    """
-    GET a record from the api if not logged in
-    """
-
-    validate_proxy_id(record_id)
-    logged_in = await is_logged_in(request)
-    cache_key = proxy_record_cache_key(record_id)
-    if not logged_in:
-        cached_record = await proxy_cache_get(cache_key)
-        if cached_record is not None:
-            return cached_record
+async def _get_public_proxy(request: Request, path: str, key: str) -> typing.Any:
+    enabled = bool(proxy_cache.database_url) and proxy_cache.cache_lifetime(key) is not None
+    use_cache = enabled and not await is_logged_in(request)
+    if use_cache:
+        cached = await proxy_cache.proxy_cache_get(key)
+        request.state.proxy_cache = "hit" if cached is not None else "miss"
+        if cached is not None:
+            return cached
 
     async with api_client.get_async_client() as client:
-        url = base_url + "/proxy/records/" + record_id
-        headers = {"Accept": "application/json"}
-        response = await client.get(url, headers=headers)
+        response = await client.get(base_url + path, headers={"Accept": "application/json"})
+        if response.status_code == 404:
+            raise HTTPException(404)
+        response.raise_for_status()
+        data = response.json()
+        if use_cache:
+            await proxy_cache.proxy_cache_set(key, data)
+        return data
 
-        if response.is_success:
-            record = response.json()
-            if not logged_in:
-                await proxy_cache_set(cache_key, record)
-            return record
-        else:
 
-            if response.status_code == 404:
-                raise HTTPException(404)
-
-            response.raise_for_status()
+async def proxies_record_get_by_id(request: Request, record_id: str) -> typing.Any:
+    validate_proxy_id(record_id)
+    return await _get_public_proxy(request, f"/proxy/records/{record_id}", record_key(record_id))
 
 
 async def proxies_records(request: Request, query_params_before_search: typing.Optional[list] = None) -> typing.Any:
@@ -375,24 +369,8 @@ async def proxies_records(request: Request, query_params_before_search: typing.O
 
 
 async def proxies_get_resource(request, type: str, id: str) -> typing.Any:
-    """
-    GET a resource from the api
-    """
     validate_resource_path(type, id)
-    async with api_client.get_async_client() as client:
-        url = base_url + f"/proxy/{type}/{id}"
-        response = await client.get(url)
-
-        if response.is_success:
-            json = response.json()
-            return json
-
-        else:
-
-            if response.status_code == 404:
-                raise HTTPException(404)
-
-            response.raise_for_status()
+    return await _get_public_proxy(request, f"/proxy/{type}/{id}", resource_key(type, id))
 
 
 async def proxies_get_relations(request: Request, type: str, id: str) -> typing.Any:

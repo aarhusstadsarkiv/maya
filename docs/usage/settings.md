@@ -42,6 +42,46 @@ Changes and removals at the API can take up to the configured lifetime to
 appear. Expired entries in the separate cache are cleaned up during writes.
 Set `proxy_cache_expire` to `null` to disable record caching.
 
+### Proxy cache management
+
+Run the commands from the site installation directory with the same base
+directory as the service. For example, on Aarhus production:
+
+```sh
+.venv/bin/maya cache-status local
+.venv/bin/maya cache-delete-record 000110308 local
+.venv/bin/maya cache-cleanup local
+.venv/bin/maya cache-clear local
+```
+
+- `cache-status` reports the database path, file size, lifetime and entry
+  counts. On a shared database the file size includes other tables.
+- `cache-delete-record` removes the exact record key, including leading zeroes.
+  The next anonymous page lookup after verification can repopulate it.
+- `cache-cleanup` deletes expired records and resources. It can run from cron.
+- `cache-clear` asks for confirmation unless you pass `--yes`. It deletes all
+  cached records and resources, including disabled groups. Other keys such as
+  signed object URLs are preserved. SQLite can reuse freed space.
+
+The optional `cache` section overrides individual legacy settings. For example,
+to enable a seven-day cache for anonymous resource lookups as well:
+
+```yaml
+cache:
+  enabled: true
+  database: local/data/cache.db
+  records: 2592000
+  resources: 604800
+```
+
+Lifetimes are seconds. Use `null` to disable a group and `0` for no expiration.
+Resource caching defaults to disabled. The database and record lifetime
+default to the existing SQLite and `proxy_cache_expire` settings.
+`enabled: false` disables reads and writes for both groups. Search results
+and relations are always fetched separately. The access log records
+`cache=hit` or `cache=miss` for eligible API lookups. The pre-verification
+Open Graph lookup is excluded from these counts.
+
 ### Search browser challenge
 
 `search_challenge_enabled` defaults to `true`. Before `/search` runs any API

@@ -1,4 +1,6 @@
 import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import patch
 
@@ -12,6 +14,7 @@ from starlette.requests import Request
 from maya.app import app
 from maya.core import api, api_client, proxy_cache
 from maya.core.search_challenge import VERIFY_PATH
+from maya.database.utils import DatabaseConnection
 from tests.record_client import record_proof
 
 RESOURCE_TYPES = ("collections", "people", "locations", "creators", "events", "organisations", "collectors")
@@ -44,8 +47,18 @@ class PublicProxyValidationTest(IsolatedAsyncioTestCase):
 
         backend = await self.enterAsyncContext(httpx2.AsyncClient(transport=httpx2.MockTransport(upstream)))
         self.enterContext(patch.object(api_client, "_shared_client", backend))
-        # Record adapter tests must not read or write the site's persistent cache.
-        self.enterContext(patch.object(proxy_cache, "PROXY_CACHE_EXPIRE", None))
+        # Keep all proxy cache operations isolated from the site's persistent data.
+        path = str(Path(self.enterContext(TemporaryDirectory())) / "cache.db")
+        self.enterContext(
+            patch.multiple(
+                proxy_cache,
+                database_url=path,
+                database_connection=DatabaseConnection(path),
+                dedicated_cache=True,
+                PROXY_CACHE_EXPIRE=None,
+                RESOURCE_CACHE_EXPIRE=None,
+            )
+        )
         self.client = await self.enterAsyncContext(
             httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="https://aarhus.local")
         )
@@ -97,6 +110,21 @@ class PublicProxyValidationTest(IsolatedAsyncioTestCase):
         await self.verify_record_access()
         await self.assert_rejected_without_backend("/people/123/json/unknown")
         await self.assert_rejected_without_backend("/records/123/json/unknown")
+
+    async def test_resource_cache_is_scoped_by_type_and_bypassed_for_signed_in_visitors(self):
+        self.enterContext(patch.object(proxy_cache, "RESOURCE_CACHE_EXPIRE", 60))
+        with patch("maya.core.middleware.access_log") as logger:
+            for outcome in ("miss", "hit"):
+                response = await self.client.get("/people/000123/json/api")
+                self.assertEqual(response.status_code, 200)
+                self.assertIn(f"cache={outcome}", logger.info.call_args.args[0])
+        self.assertEqual(len(self.backend_requests), 1)
+        request = Request({"type": "http", "session": {}})
+        await api.proxies_get_resource(request, "events", "000123")
+        self.assertEqual(len(self.backend_requests), 2)
+        with patch.object(api, "is_logged_in", return_value=True):
+            await api.proxies_get_resource(request, "people", "000123")
+        self.assertEqual(len(self.backend_requests), 3)
 
     async def test_supported_resource_types_preserve_leading_zeroes(self):
         for resource_type in RESOURCE_TYPES:

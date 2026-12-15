@@ -4,47 +4,46 @@ import time
 import typing
 from pathlib import Path
 
+from maya.cache import CacheConfig, RECORD_PREFIX, RESOURCE_PREFIX, record_key
 from maya.core.dynamic_settings import settings
 from maya.core.logging import get_log
 from maya.database.cache import DatabaseCache
 from maya.database.utils import DatabaseConnection
 
 
-def _get_proxy_cache_expire() -> typing.Optional[int]:
-    proxy_cache_expire = settings.get("proxy_cache_expire")
-    if proxy_cache_expire is None:
-        return None
-
-    if not isinstance(proxy_cache_expire, int):
-        raise TypeError("settings['proxy_cache_expire'] must be an int")
-
-    return proxy_cache_expire
-
-
-PROXY_CACHE_EXPIRE = _get_proxy_cache_expire()
+config = CacheConfig.from_settings(settings)
+PROXY_CACHE_EXPIRE = config.records
+RESOURCE_CACHE_EXPIRE = config.resources
 log = get_log()
-databases = settings.get("sqlite3", {})
-database_url = databases.get("cache", databases.get("default", ""))
-dedicated_cache = database_url != databases.get("default")
+database_url = config.database
+dedicated_cache = config.dedicated
 database_connection = DatabaseConnection(database_url)
 
 
+def cache_lifetime(key: str) -> int | None:
+    if key.startswith(RESOURCE_PREFIX):
+        return RESOURCE_CACHE_EXPIRE
+    return PROXY_CACHE_EXPIRE
+
+
 async def proxy_cache_get(key: str) -> typing.Any:
-    if not database_url or PROXY_CACHE_EXPIRE is None:
+    ttl = cache_lifetime(key)
+    if not database_url or ttl is None:
         return None
 
     try:
         if dedicated_cache and not Path(database_url).exists():
             return None
         async with database_connection.transaction_scope_async() as connection:
-            return await DatabaseCache(connection).get(key, expire_in=PROXY_CACHE_EXPIRE)
+            return await DatabaseCache(connection).get(key, expire_in=ttl)
     except (OSError, sqlite3.Error, ValueError):
-        log.warning("Could not read the record cache", exc_info=True)
+        log.warning("Could not read the proxy cache", exc_info=True)
         return None
 
 
 async def proxy_cache_set(key: str, data: typing.Any) -> None:
-    if not database_url or PROXY_CACHE_EXPIRE is None:
+    ttl = cache_lifetime(key)
+    if not database_url or ttl is None:
         return None
 
     try:
@@ -54,19 +53,22 @@ async def proxy_cache_set(key: str, data: typing.Any) -> None:
                     "CREATE TABLE IF NOT EXISTS cache (id INTEGER PRIMARY KEY, key TEXT UNIQUE, value TEXT, unix_timestamp INTEGER)"
                 )
                 await connection.execute("CREATE INDEX IF NOT EXISTS idx_cache_unix_timestamp ON cache (unix_timestamp)")
-                if PROXY_CACHE_EXPIRE > 0:
+                if ttl > 0:
+                    prefix = RESOURCE_PREFIX if key.startswith(RESOURCE_PREFIX) else RECORD_PREFIX
                     # Bound cleanup work per write, even after a long idle period.
                     await connection.execute(
-                        "DELETE FROM cache WHERE id IN (SELECT id FROM cache WHERE unix_timestamp <= ? LIMIT 100)",
-                        (int(time.time()) - PROXY_CACHE_EXPIRE,),
+                        "DELETE FROM cache WHERE key IN "
+                        "(SELECT key FROM cache INDEXED BY idx_cache_unix_timestamp "
+                        "WHERE unix_timestamp <= ? AND key GLOB ? LIMIT 100)",
+                        (int(time.time()) - ttl, prefix + "*"),
                     )
             await DatabaseCache(connection).set(key, data)
     except sqlite3.Error:
-        log.warning("Could not update the record cache", exc_info=True)
+        log.warning("Could not update the proxy cache", exc_info=True)
 
 
 def proxy_record_cache_key(record_id: str) -> str:
-    return f"proxy_record:{record_id}"
+    return record_key(record_id)
 
 
 def proxy_records_cache_key(query_params_before_search: list) -> str:

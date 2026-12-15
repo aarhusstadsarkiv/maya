@@ -39,6 +39,13 @@ class MenuSectionSettings(TypedDict, total=False):
     pages: list[SectionPageRef]
 
 
+class CacheSettings(TypedDict, total=False):
+    enabled: bool
+    database: str
+    records: int | None
+    resources: int | None
+
+
 class Sqlite3Settings(TypedDict, total=False):
     default: str
     orders: str
@@ -106,6 +113,7 @@ class Settings(TypedDict, total=True):
     ignore_record_keys: list[str]
 
     sqlite3: NotRequired[Sqlite3Settings]
+    cache: NotRequired[CacheSettings]
     cron_orders: NotRequired[bool]
     boto3_presigned_urls: NotRequired[bool]
     proxy_cache_expire: NotRequired[int | None]

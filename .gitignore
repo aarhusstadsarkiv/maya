@@ -163,6 +163,7 @@ logs
 client_test.py
 generate_client/openaws-client
 cache
+!maya/cache/
 gunicorn_process.pid
 uvicorn_process.pid
 /settings.py

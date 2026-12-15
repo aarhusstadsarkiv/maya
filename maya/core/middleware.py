@@ -279,6 +279,8 @@ class AccessLogMiddleware(BaseHTTPMiddleware):
             status_code = response.status_code
             duration = time() - start_time
             state = getattr(request, "state", None)
+            cache = getattr(state, "proxy_cache", None)
+            cache_fields = f" cache={cache}" if cache else ""
             outcome = getattr(state, "challenge_outcome", None)
             reason = getattr(state, "challenge_reason", None)
             challenge_fields = f" challenge={outcome}" if outcome else ""
@@ -288,7 +290,7 @@ class AccessLogMiddleware(BaseHTTPMiddleware):
             # Log the access information to access.log, including client IP and port
             access_log.info(
                 f'{client_ip}:{client_port} - "{method} {path}{query_string}" '
-                f'{status_code} {duration:.4f}s ua={json.dumps(user_agent, ensure_ascii=False)}{challenge_fields}'
+                f'{status_code} {duration:.4f}s ua={json.dumps(user_agent, ensure_ascii=False)}{cache_fields}{challenge_fields}'
             )
 
             return response
