@@ -11,6 +11,29 @@ En setting findes i enten `settings.yml`, `facets.yml` eller `language.yml` (opl
 search_keep_results: false
 ```
 
+## Kontrol af konfiguration
+
+Kør kommandoen fra samme arbejdsmappe og med samme bruger og miljø som webserveren.
+
+```sh
+.venv/bin/maya check-config local
+```
+
+Kommandoen skriver `Configuration OK` ved succes og returnerer en fejlkode ved fejl.
+Den kontrollerer bl.a. `SESSION_SECRET`, `API_KEY`, datatyper, cache, crawlere og
+skriveadgang til databasemapper. Den starter ingen server, opretter ingen databaser
+og afprøver ikke nøglen mod API'et. Maya kan selv oprette `BASE_DIR/data` ved opstart.
+Relative databasestier regnes fra arbejdsmappen.
+
+Maya indlæser standardværdier, derefter `settings` og til sidst `settings_local`
+fra `BASE_DIR`. For hvert filnavn har `.yml` forrang for `.py`. En ugyldig fil
+stopper indlæsningen. Når `TEST` er sat, tilføjes først `tests/settings_test.py`
+og derefter sitets egen `settings_test`.
+
+Indlejrede indstillinger flettes nøgle for nøgle. Hvis du kun angiver
+`sqlite3.default` i `settings_local.yml`, bevarer du `sqlite3.orders` og
+`sqlite3.cache` fra `settings.yml`. Lister erstattes i deres helhed.
+
 ## settings.yml
 
 ### Open Graph and record caching
@@ -32,7 +55,7 @@ sqlite3:
 The first anonymous record lookup after verification creates the cache and
 stores the API response. Signed-in visitors bypass the cache. Without
 `sqlite3.cache`, existing installations use the default database's cache
-table. Local settings replace the entire `sqlite3` mapping when overridden.
+table.
 
 Before verification, the record challenge reads only the local cache.
 Visitors and link preview tools can read the cached title, short description

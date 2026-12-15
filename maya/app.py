@@ -3,6 +3,11 @@ Main application file for the maya application.
 """
 
 from maya.core.dynamic_settings import settings
+from maya.core.configuration import validate_api_key, validate_settings
+
+# Check settings before logging, routes and middleware consume them.
+validate_settings(settings)
+
 from maya.core.logging import get_log
 from starlette.applications import Starlette
 from maya.routes import get_app_routes
@@ -37,10 +42,7 @@ async def lifespan(app):
         log.info(f"App loaded from the file {os.path.abspath(__file__)}")
         log.info("App lifecycle started")
 
-        api_key = settings.get("api_key")
-        if api_key == "api_key":
-            log.error("API_KEY is missing. Please set the API_KEY environment variable before running the app.")
-            raise RuntimeError("Missing required environment variable: API_KEY")
+        validate_api_key(settings)
         async with api_client.client_lifespan():
             yield
     finally:

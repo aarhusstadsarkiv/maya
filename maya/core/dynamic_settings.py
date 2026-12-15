@@ -1,138 +1,60 @@
-"""
-Dynamic settings loader for Maya.
+"""Load site overrides in precedence order, preferring YAML over Python."""
 
-This module attempts to load configuration settings in the following order of precedence:
-
-1. Base configuration:
-   - settings.yml or settings.py (maya.settings)
-
-2. Local overrides:
-   - settings_local.yml or settings_local.py
-
-3. Facet-specific settings:
-   - facets.yml or facets.py (overrides contents of `maya.settings_facets`)
-
-4. Test-specific overrides (applied if the TEST environment variable is set):
-   - tests/settings_test.py
-   - BASE_DIR/settings_test.yml or BASE_DIR/settings_test.py
-
-Settings are merged into the `settings` and `settings_facets` dictionaries.
-Supports both YAML (.yml) and Python (.py) formats, with preference given to YAML when both exist.
-"""
-
-from maya.settings import settings
-from maya.settings_facets import settings_facets
-from maya.core.paths import get_base_dir_path
-from maya.core.module_loader import load_attr_from_file
-import importlib
-import logging
-import os
-import yaml
 import copy
+import os
+from pathlib import Path
+
+import yaml
+
+from maya.core.configuration import ConfigurationError, merge_settings
+from maya.core.module_loader import load_attr_from_file
+from maya.core.paths import get_base_dir_path
+from maya.settings import settings as defaults
+from maya.settings_facets import settings_facets as default_facets
 
 
-def _debug(message: str) -> None:
-    """
-    Log debug messages without importing maya.core.logging during module import.
-    """
-    logger = logging.getLogger("main")
-    logger.debug(message)
-
-
-def _load_yaml_settings(file_name):
-    """
-    Load settings from a .yml file
-    """
-    if os.path.exists(get_base_dir_path(file_name)):
-        # load from .yml file
+def _load(stem, attribute="settings"):
+    for extension in (".yml", ".py"):
+        path = Path(get_base_dir_path(stem + extension))
+        if not path.exists():
+            continue
         try:
-            with open(get_base_dir_path(file_name), "r", encoding="utf-8") as stream:
-                settings_yml = yaml.safe_load(stream)
-                settings.update(settings_yml)
-                _debug(f"Local {file_name} loaded: {get_base_dir_path(file_name)}")
-        except Exception:
-            _debug(f"Local {file_name} NOT loaded: {get_base_dir_path(file_name)}")
+            if extension == ".yml":
+                values = yaml.safe_load(path.read_text(encoding="utf-8"))
+            else:
+                values = load_attr_from_file(stem + "_config", attribute, str(path))
+        except Exception as exc:
+            # Parser messages can include lines containing credentials.
+            mark = getattr(exc, "problem_mark", None)
+            line = mark.line + 1 if mark else getattr(exc, "lineno", None)
+            location = f"{path}:{line}" if line else str(path)
+            raise ConfigurationError(f"Cannot load {location} ({type(exc).__name__}, expected {attribute})") from None
+        if not isinstance(values, dict):
+            raise ConfigurationError(f"{path} must define a mapping for {attribute}")
+        return values
+    return {}
 
 
-def _load_py_settings(file_name):
-    """
-    Load settings from a .py file
-    """
-    if os.path.exists(get_base_dir_path(file_name)):
-        # load from .py file
-        try:
-            settings_config = load_attr_from_file("settings_config", "settings", get_base_dir_path(file_name))
-            settings.update(settings_config)
-            _debug(f"Local {file_name} loaded: {get_base_dir_path(file_name)}")
-        except Exception:
-            _debug(f"Local {file_name} NOT loaded: {get_base_dir_path(file_name)}")
+settings = copy.deepcopy(defaults)
+settings_facets = copy.deepcopy(default_facets)
+merge_settings(settings, _load("settings"))
+merge_settings(settings, _load("settings_local"))
+merge_settings(settings_facets, _load("facets", "settings_facets"))
 
-
-# load settings from .yml file or .py
-if os.path.exists(get_base_dir_path("settings.yml")):
-    _load_yaml_settings("settings.yml")
-elif os.path.exists(get_base_dir_path("settings.py")):
-    _load_py_settings("settings.py")
-
-
-# load settings from .yml file or .py
-if os.path.exists(get_base_dir_path("settings_local.yml")):
-    _load_yaml_settings("settings_local.yml")
-elif os.path.exists(get_base_dir_path("settings_local.py")):
-    _load_py_settings("settings_local.py")
-
-
-# load local settings_facets (overrides settings_facets)
-if os.path.exists(get_base_dir_path("facets.yml")):
-    try:
-        with open(get_base_dir_path("facets.yml"), "r", encoding="utf-8") as stream:
-            settings_facets_local = yaml.safe_load(stream)
-            settings_facets.update(settings_facets_local)
-        _debug(f"Local facets.yml loaded: {get_base_dir_path('facets.yml')}")
-    except Exception:
-        _debug(f"Local facets.yml NOT loaded: {get_base_dir_path('facets.yml')}")
-
-elif os.path.exists(get_base_dir_path("facets.py")):
-    try:
-        settings_facets_local = load_attr_from_file("settings_facets_local", "settings_facets", get_base_dir_path("facets.py"))
-        settings_facets.update(settings_facets_local)
-        _debug(f"Local facets.py loaded: {get_base_dir_path('facets.py')}")
-
-    except Exception:
-        _debug(f"Local facets.py file NOT loaded: {get_base_dir_path('facets.py')}")
-
-
-# load settings for tests (overrides settings)
 if os.getenv("TEST"):
-    module_name = "tests.settings_test"
-    submodule = importlib.import_module(module_name)
-    settings_test = getattr(submodule, "settings")
-    settings.update(settings_test)
+    from tests.settings_test import settings as test_defaults
 
-    if os.path.exists(get_base_dir_path("settings_test.yml")):
-        _load_yaml_settings("settings_test.yml")
-    elif os.path.exists(get_base_dir_path("settings_test.py")):
-        _load_py_settings("settings_test.py")
+    merge_settings(settings, test_defaults)
+    merge_settings(settings, _load("settings_test"))
 
 
 def get_setting(key, default=None):
-    """
-    Get a setting by key
-    """
     return settings.get(key, default)
 
 
 def get_settings_facets():
-    """
-    Get settings_facets
-    """
-    # return deep copy
     return copy.deepcopy(settings_facets)
 
 
 def init_settings():
-    """
-    Dummy function to indicate that settings are loaded
-    And to avoid vscode warning about unused import
-    """
-    pass
+    """Importing this module initializes the settings."""

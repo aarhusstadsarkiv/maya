@@ -12,7 +12,7 @@ class CookieSettings(TypedDict, total=False):
     samesite: Literal["lax", "strict", "none"]
 
 
-class PageSettings(TypedDict, total=False):
+class PageSettings(TypedDict):
     name: str
     title: str
     template: str

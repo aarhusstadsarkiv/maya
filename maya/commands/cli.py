@@ -33,7 +33,7 @@ class ConfigDirValidator:
         self.error_message: str = ""
 
     def validate(self) -> bool:
-        if not os.path.exists(self.base_dir_abs):
+        if not os.path.isdir(self.base_dir_abs):
             self.error_message = f"Config directory '{self.base_dir}' does not exist."
             return False
 
@@ -243,6 +243,22 @@ def cache_clear(base_dir: str, yes: bool):
             click.confirm(f"Clear all cached records and resources in {config.database}?", abort=True)
         count = maintenance.clear(config, expired_only=False)
         click.echo(f"Deleted {count} cache entries.")
+
+
+@cli.command(name="check-config", help="Validate site settings without starting the server.")
+@click.argument("base_dir")
+def check_config(base_dir):
+    os.environ["BASE_DIR"] = _get_base_dir(base_dir)
+    from maya.core.configuration import ConfigurationError, validate_api_key, validate_settings
+
+    try:
+        from maya.core.dynamic_settings import settings
+
+        validate_settings(settings)
+        validate_api_key(settings)
+    except ConfigurationError as exc:
+        raise click.ClickException(str(exc)) from None
+    click.echo("Configuration OK")
 
 
 @cli.command(name="update-crawler-ips", help="Refresh configured record crawler IP ranges.")
