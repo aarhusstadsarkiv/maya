@@ -16,9 +16,10 @@ from maya.records.normalize_facets import NormalizeFacets
 from maya.core import query
 from maya.core.hooks import get_hooks
 from maya.records import normalize_dates
+from maya.records.navigation import remember_search_page
 from maya.settings_query_params import settings_query_params
 from maya.core.object_storage import set_presigned_urls_search
-from maya.core.search_query import get_size_sort_view as get_size_sort_view  # Public import used by site hooks.
+from maya.core.search_query import get_size_sort_view as get_size_sort_view  # noqa: F401 - public import used by site hooks.
 from maya.core.search_query import prepare_search_query, prepare_search_request
 
 log = get_log()
@@ -165,19 +166,6 @@ async def _normalize_search_result(records: dict):
     return records
 
 
-def _get_record_navigation_cache(search_result: dict, query_params: list) -> dict:
-    """
-    Build an internal, ephemeral cache for record prev/next navigation on the /records page.
-    """
-    return {
-        "query_params": [list(item) for item in query_params if item[0] != "start"],
-        "start": int(search_result.get("start", 0)),
-        "size": int(search_result.get("size", len(search_result.get("result", [])) or 0)),
-        "total": int(search_result.get("total", 0)),
-        "record_ids": [record["id"] for record in search_result.get("result", []) if record.get("id")],
-    }
-
-
 async def get_search_context_values(request: Request, extra_query_params: list | None = None) -> dict:
     """
     Get all context values used on the search page
@@ -192,7 +180,7 @@ async def get_search_context_values(request: Request, extra_query_params: list |
     search_result = await api.proxies_records(request, query_params_before_search)
 
     # Store internal ephemeral navigation state for the record page.
-    request.session["record_navigation_cache"] = _get_record_navigation_cache(search_result, query_params_before_search)
+    remember_search_page(request, search_result, query_params_before_search)
 
     search_result = await _normalize_search_result(search_result)
 

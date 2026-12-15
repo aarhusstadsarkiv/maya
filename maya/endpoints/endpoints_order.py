@@ -12,7 +12,7 @@ from maya.orders.types import OrderFilter
 from maya.orders.constants import MAGASIN_FILTER_OPTIONS
 from maya.core import flash
 from maya.core.api_error import OpenAwsException
-from maya.endpoints.endpoints_utils import get_record_data
+from maya.records.presentation import get_record_data
 from maya.core import utils_core
 
 log = get_log()

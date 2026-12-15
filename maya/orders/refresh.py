@@ -5,7 +5,7 @@ from starlette.requests import Request
 from maya.core import api, api_client
 from maya.database.crud import CRUD
 from maya.database.utils import DatabaseConnection
-from maya.endpoints.endpoints_utils import get_record_data
+from maya.records.presentation import get_record_data
 from maya.orders import runtime, utils_orders
 
 
