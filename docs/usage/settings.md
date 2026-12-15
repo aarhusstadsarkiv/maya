@@ -27,11 +27,9 @@ The challenge uses Danish when the browser's preferred language (from
 variant such as `da-DK`. All other preferences, or a missing header, use English.
 This includes the button, progress messages, and verification-error page, with
 no additional translation or API requests.
-Both the challenge and verification cookie are bound to the visitor's IP using
+Both the search challenge and search verification cookie are bound to the visitor's IP using
 a keyed hash, without storing the raw IP in either token. Changing IP requires
 a new challenge. Cookies can still be shared by clients using the same public IP.
-Deploying the IP-bound version invalidates older challenge and verification
-tokens; login/session cookies are unaffected.
 
 Serve the site over HTTPS and keep `SESSION_SECRET` persistent and identical
 across workers. The challenge expires after five minutes. Visitors need
@@ -39,8 +37,11 @@ JavaScript and cookies. `/search/json` returns HTTP 403 with
 `search_verification_required` until the browser has completed `/search`.
 The same middleware automatically verifies visits to `/records/{id}` before
 loading the record. The browser submits the proof immediately, without a
-button or minimum wait. The separate IP-bound record cookie lasts 30 minutes.
-A search cookie also grants record access. A record cookie grants access
+button or minimum wait. The client can change IP addresses between the
+initial request, proof submission and redirect. The proof still requires
+the matching nonce cookie. The signed record cookie lasts 30 minutes and
+can be reused across IP addresses. A valid search cookie also grants record
+access on its original IP. A record cookie grants access
 only to records, including their JSON and HTML subpaths. These subpaths
 return HTTP 403 with `record_verification_required` until verified.
 The same enable flag and office IP exemptions apply to both flows.

@@ -1,8 +1,8 @@
 """Cheap search and record admission check; no API, database, or server-side waiting.
 
 This discourages basic crawlers, not determined browser automation. Signed
-tokens work across workers. Both tokens are bound to the client IP; a browser
-nonce also prevents exchanging a solved challenge without its nonce cookie.
+tokens work across workers. Both flows require a matching browser nonce
+when submitting a proof. Only search binds the proof and cookie to an IP.
 """
 
 import hashlib
@@ -133,9 +133,12 @@ class SearchChallengeMiddleware(BaseHTTPMiddleware):
         if not cookie:
             return "missing_cookie"
         try:
+            if name == RECORD_COOKIE:
+                # The dedicated signature and expiry also cover older IP-bearing record cookies.
+                self.record_clearance.loads(cookie, max_age=CLEARANCE_TTL)
+                return None
+            data = self.clearance.loads(cookie, max_age=CLEARANCE_TTL)
             fingerprint = self.ip_fingerprint(request)
-            signer = self.record_clearance if name == RECORD_COOKIE else self.clearance
-            data = signer.loads(cookie, max_age=CLEARANCE_TTL)
             if fingerprint is None:
                 return "missing_client_ip"
             if not isinstance(data, dict) or not isinstance(data.get("ip"), str) or not data["ip"].isascii():
@@ -181,18 +184,19 @@ class SearchChallengeMiddleware(BaseHTTPMiddleware):
         if request.method not in ("GET", "HEAD"):
             record_challenge_outcome(request, "failed", "invalid_method")
             return PlainTextResponse("Method not allowed", status_code=405, headers={"Allow": "GET, HEAD"})
-        fingerprint = self.ip_fingerprint(request)
-        if fingerprint is None:
-            record_challenge_outcome(request, "failed", "missing_client_ip")
-            return PlainTextResponse("Unable to verify client address", status_code=503, headers={"Cache-Control": "no-store"})
         nonce = request.cookies.get(NONCE_COOKIE, "")
         if len(nonce) != 32:
             nonce = secrets.token_hex(16)
         if request.url.query:
             target += "?" + request.url.query
-        token = self.challenge.dumps(
-            {"nonce": nonce, "target": target, "issued": time.time(), "random": secrets.token_hex(16), "ip": fingerprint}
-        )
+        payload = {"nonce": nonce, "target": target, "issued": time.time(), "random": secrets.token_hex(16)}
+        if not record:
+            fingerprint = self.ip_fingerprint(request)
+            if fingerprint is None:
+                record_challenge_outcome(request, "failed", "missing_client_ip")
+                return PlainTextResponse("Unable to verify client address", status_code=503, headers={"Cache-Control": "no-store"})
+            payload["ip"] = fingerprint
+        token = self.challenge.dumps(payload)
         script_nonce = secrets.token_hex(16)
         language = challenge_language(request)
         messages = {key: html.escape(value, quote=True) for key, value in MESSAGES[language].items()}
@@ -265,11 +269,12 @@ class SearchChallengeMiddleware(BaseHTTPMiddleware):
             if not record and path != "/search":
                 raise _ChallengeRejected("invalid_redirect")
             retry = target
-            fingerprint = self.ip_fingerprint(request)
-            if fingerprint is None:
-                raise _ChallengeRejected("missing_client_ip")
-            if not secrets.compare_digest(data["ip"], fingerprint):
-                raise _ChallengeRejected("ip_mismatch")
+            if not record:
+                fingerprint = self.ip_fingerprint(request)
+                if fingerprint is None:
+                    raise _ChallengeRejected("missing_client_ip")
+                if not secrets.compare_digest(data["ip"], fingerprint):
+                    raise _ChallengeRejected("ip_mismatch")
             if not secrets.compare_digest(data["nonce"], request.cookies.get(NONCE_COOKIE, "")):
                 raise _ChallengeRejected("nonce_mismatch")
             age = time.time() - data["issued"]
@@ -289,8 +294,12 @@ class SearchChallengeMiddleware(BaseHTTPMiddleware):
         except (ValueError, KeyError, TypeError):
             return self.verification_failed(request, "invalid_request")
         response = RedirectResponse(target, status_code=303, headers=headers)
-        name, signer = (RECORD_COOKIE, self.record_clearance) if record else (COOKIE, self.clearance)
-        self.set_cookie(response, request, name, signer.dumps({"ip": fingerprint}), CLEARANCE_TTL)
+        if record:
+            clearance = self.record_clearance.dumps({"random": data["random"]})
+            self.set_cookie(response, request, RECORD_COOKIE, clearance, CLEARANCE_TTL)
+        else:
+            clearance = self.clearance.dumps({"ip": data["ip"]})
+            self.set_cookie(response, request, COOKIE, clearance, CLEARANCE_TTL)
         record_challenge_outcome(request, "passed")
         return response
 

@@ -100,8 +100,32 @@ class SearchChallengeTest(IsolatedAsyncioTestCase):
             self.assertIn("<button", (await self.client.get("/search")).text)
             self.client.cookies.set(COOKIE, self.client.cookies.get(RECORD_COOKIE))
             self.assertEqual((await self.client.get("/search/json")).status_code, 403)
-            self.transport.client = ("203.0.113.11", 1234)
-            self.assertIn("Checking your browser", (await self.client.get(path)).text)
+
+    async def test_record_ip_can_change_before_verification_and_redirect(self):
+        _, fields = await self.challenge("/records/1")
+        gate = SearchChallengeMiddleware(None, "test-secret")
+        self.assertNotIn("ip", gate.challenge.loads(fields["token"]))
+        self.transport.client = ("198.51.100.10", 1234)
+        verified = await self.verify(fields)
+        self.assertEqual(verified.status_code, 303)
+        self.assert_outcome("passed")
+        cookie = self.client.cookies.get(RECORD_COOKIE)
+        self.assertNotIn("ip", gate.record_clearance.loads(cookie))
+        self.transport.client = ("2001:db8::1", 5678)
+        with patch("maya.core.search_challenge.time.time", return_value=1004):
+            self.assertEqual((await self.client.get(verified.headers["location"])).text, "search results")
+            self.assert_outcome("allowed")
+            self.assertEqual((await self.client.get("/search/json")).status_code, 403)
+
+    async def test_record_cookie_requires_valid_signature_and_expires(self):
+        _, fields = await self.challenge("/records/1")
+        await self.verify(fields)
+        cookie = self.client.cookies.get(RECORD_COOKIE)
+        for now, value, reason in ((1004, cookie + "x", "invalid_signature"), (2804, cookie, "expired_cookie")):
+            with patch("maya.core.search_challenge.time.time", return_value=now):
+                await self.client.get("/records/1", headers={"Cookie": f"{RECORD_COOKIE}={value}"})
+                self.assert_outcome("issued", reason)
+        self.assertEqual(self.calls, 0)
 
     async def test_wait_is_enforced_on_server(self):
         _, fields = await self.challenge()
