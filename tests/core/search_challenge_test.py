@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import re
 from unittest import IsolatedAsyncioTestCase
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import httpx2
 from itsdangerous import URLSafeTimedSerializer
@@ -62,6 +62,23 @@ class SearchChallengeTest(IsolatedAsyncioTestCase):
 
     def assert_outcome(self, outcome, reason=None):
         self.assertEqual(self.events[-1], {"challenge_outcome": outcome, "challenge_reason": reason})
+
+    async def test_disconnect_during_verification(self):
+        scope = {"type": "http", "method": "POST", "path": VERIFY_PATH, "headers": []}
+        receive = AsyncMock(
+            side_effect=[
+                {"type": "http.request", "body": b"token=partial", "more_body": True},
+                {"type": "http.disconnect"},
+            ]
+        )
+        send = AsyncMock()
+        await self.transport.app(scope, receive, send)
+
+        start = send.await_args_list[0].args[0]
+        self.assertEqual(start["status"], 499)
+        self.assertNotIn(b"set-cookie", dict(start["headers"]))
+        self.assert_outcome("failed", "client_disconnect")
+        self.assertEqual(self.calls, 0)
 
     async def test_challenge_prevents_search_and_preserves_filters_after_verification(self):
         response, fields = await self.challenge()

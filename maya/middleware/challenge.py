@@ -12,7 +12,8 @@ from urllib.parse import parse_qs, quote
 
 from itsdangerous import BadData, SignatureExpired, URLSafeTimedSerializer
 from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.responses import JSONResponse, PlainTextResponse, RedirectResponse
+from starlette.requests import ClientDisconnect
+from starlette.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
 
 from maya.core.trusted_crawlers import crawler_names
 from maya.middleware.challenge_page import DIFFICULTY, MIN_WAIT, VERIFY_PATH, challenge_page, failure_page
@@ -133,11 +134,15 @@ class SearchChallengeMiddleware(BaseHTTPMiddleware):
             record_challenge_outcome(request, "failed", "invalid_origin")
             return PlainTextResponse("Forbidden", status_code=403, headers=headers)
         body = bytearray()
-        async for chunk in request.stream():
-            if len(body) + len(chunk) > 16384:
-                record_challenge_outcome(request, "failed", "request_too_large")
-                return PlainTextResponse("Request too large", status_code=413, headers=headers)
-            body.extend(chunk)
+        try:
+            async for chunk in request.stream():
+                if len(body) + len(chunk) > 16384:
+                    record_challenge_outcome(request, "failed", "request_too_large")
+                    return PlainTextResponse("Request too large", status_code=413, headers=headers)
+                body.extend(chunk)
+        except ClientDisconnect:
+            record_challenge_outcome(request, "failed", "client_disconnect")
+            return Response(status_code=499, headers=headers)
         retry = "/search"
         try:
             fields = parse_qs(body.decode("utf-8"), max_num_fields=4)
